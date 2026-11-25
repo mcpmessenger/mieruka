@@ -1,0 +1,1 @@
+{"mcpServers":{"glazyr":{"args":["-d","glazyr-internal","-u","root","--","node","/root/glazyr-mcp/node_modules/@glazyr/mcp/launcher.js"],"command":"wsl.exe"},"playwright":{"args":["@playwright/mcp@latest","--headless","--browser","chromium"],"command":"npx"}}}

@@ -1,0 +1,12 @@
+# Dependencies
+node_modules/
+
+# Environment / secrets
+.env
+
+# Build output
+dist/
+build/
+
+# NOTE: .kiro is intentionally NOT ignored. Kiroween rules require /.kiro at
+# the repo root, and gitignoring it disqualifies the entry.
