@@ -1,0 +1,10 @@
+{
+  "_comment": "modelRate: USD per token (input+output blended). Update when model pricing changes.",
+  "modelRate": {
+    "claude-3-5-sonnet-20241022": 0.000004,
+    "claude-3-5-haiku-20241022": 0.0000008,
+    "gpt-4o": 0.000005,
+    "gpt-4o-mini": 0.0000006
+  },
+  "defaultModel": "claude-3-5-sonnet-20241022"
+}

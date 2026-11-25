@@ -1,0 +1,30 @@
+{
+  "name": "mieruka",
+  "version": "0.1.0",
+  "description": "Live benchmark lab for browser-agent token efficiency — Glazyr vs Playwright MCP vs raw CDP",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "test": "node --experimental-vm-modules node_modules/jest/bin/jest.js --testPathPattern=harness/",
+    "benchmark": "node harness/index.js",
+    "update-baseline": "node harness/index.js --scenario s1 --update-baseline"
+  },
+  "dependencies": {
+    "@glazyr/mcp": "0.3.3",
+    "tiktoken": "^1.0.21",
+    "uuid": "^11.1.0"
+  },
+  "devDependencies": {
+    "jest": "^29.7.0"
+  },
+  "jest": {
+    "testEnvironment": "node",
+    "moduleNameMapper": {
+      "^(\\.{1,2}/.*)\\.js$": "$1"
+    },
+    "transform": {}
+  }
+}
