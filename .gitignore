@@ -8,5 +8,8 @@ node_modules/
 dist/
 build/
 
+# Playwright MCP snapshot cache (generated at runtime, not source)
+.playwright-mcp/
+
 # NOTE: .kiro is intentionally NOT ignored. Kiroween rules require /.kiro at
 # the repo root, and gitignoring it disqualifies the entry.

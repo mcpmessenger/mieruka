@@ -121,9 +121,13 @@ S4 is the REQ-06 honest non-win scenario. The dashboard renders all four scenari
 
 ## 5. Token counting
 
-- **Glazyr and Playwright MCP:** tokens are read from the `usage` field in each MCP tool-call response (input_tokens + output_tokens). The harness accumulates these per adapter per scenario.
-- **Raw CDP:** there is no MCP layer. Each CDP roundtrip sends the full serialised DOM as context. Token count is computed by passing each request/response pair through a tokenizer (tiktoken, `cl100k_base`) and summing the result.
+Neither Glazyr nor Playwright MCP returns a `usage` field in their MCP response objects. Each adapter uses the method that accurately reflects what it serves to an agent:
+
+- **Glazyr:** parses `tokens_this_read=N` from Glazyr's inline response text as `tokensOut` (Glazyr reports exactly what it served). `tokensIn` is counted via tiktoken `cl100k_base` on the serialised tool name + arguments.
+- **Playwright MCP:** no token metadata in responses. Both `tokensIn` and `tokensOut` are counted via tiktoken `cl100k_base` — `tokensIn` on tool name + serialised args, `tokensOut` on the response text content.
+- **Raw CDP:** no MCP layer. Each CDP roundtrip serialises the full DOM as context. Both request and response strings are counted via tiktoken `cl100k_base`.
 - **Stored fields:** `tokensIn`, `tokensOut`, `tokensTotal`, plus per-action `ActionRecord` entries for the raw trace (REQ-04).
+- **Disclosure:** the counting method used for each stack is noted on the About page.
 
 ---
 

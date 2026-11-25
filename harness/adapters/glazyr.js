@@ -4,8 +4,9 @@
  * Connects to @glazyr/mcp@0.3.3 via the WSL launcher defined in
  * .kiro/settings/mcp.json. Glazyr is consumed as-is; no modifications.
  *
- * Token counting: reads usage.input_tokens / usage.output_tokens from
- * each MCP tool-call response via counter.js recordMcp().
+ * Token counting: Glazyr embeds token counts in its response text as
+ * "tokens_this_read=N". counter.js parses this as tokensOut; tokensIn
+ * is counted via tiktoken on the tool name + serialised args.
  *
  * @param {object}  opts
  * @param {string}  opts.scenarioId   - e.g. "s1"

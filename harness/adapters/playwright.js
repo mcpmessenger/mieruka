@@ -4,8 +4,9 @@
  * Connects to @playwright/mcp@latest --headless --browser chromium via npx,
  * mirroring .kiro/settings/mcp.json. Playwright MCP is the headline baseline.
  *
- * Token counting: reads usage.input_tokens / usage.output_tokens from
- * each MCP tool-call response via counter.js recordMcp().
+ * Token counting: Playwright MCP responses carry no usage metadata. Both
+ * tokensIn and tokensOut are counted via tiktoken cl100k_base — tokensIn on
+ * tool name + serialised args, tokensOut on the response text content.
  *
  * @param {object}  opts
  * @param {string}  opts.scenarioId   - e.g. "s1"
