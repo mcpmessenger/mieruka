@@ -1,16 +1,22 @@
 /**
  * counter.js — token counting for all three adapter paths.
  *
- * MCP path:  reads usage.input_tokens / usage.output_tokens from each
- *            MCP tool-call response (Glazyr and Playwright adapters).
+ * Glazyr path:   parses tokens_this_read from Glazyr's inline response text.
+ *                Glazyr reports exactly what it served to the agent, so we
+ *                trust that figure directly when present.
  *
- * CDP path:  no usage metadata is available. Counts tokens by running
- *            the request+response strings through tiktoken cl100k_base.
+ * Playwright /   no usage metadata in the MCP response. Count tokens in the
+ * tiktoken path: request (tool name + serialised args) and response content
+ *                using tiktoken cl100k_base. This is also used by the raw CDP
+ *                adapter for every roundtrip.
+ *
+ * Both paths produce the same AdapterResult shape; the About page discloses
+ * which counting method was used for each stack.
  */
 
 import { get_encoding } from 'tiktoken';
 
-/** Lazily-initialised cl100k_base encoder shared across all CDP calls. */
+/** Lazily-initialised cl100k_base encoder shared across all calls. */
 let _encoder = null;
 
 function getEncoder() {
@@ -32,56 +38,80 @@ export function freeEncoder() {
 
 /**
  * Count tokens in a string using tiktoken cl100k_base.
- * Used by the raw CDP adapter.
  *
  * @param {string} text
  * @returns {number}
  */
 export function countTokens(text) {
+  if (!text) return 0;
   const enc = getEncoder();
   return enc.encode(text).length;
 }
 
 /**
  * Extract token counts from an MCP tool-call response.
- * Handles both flat { usage: { input_tokens, output_tokens } } and
- * nested { result: { usage: ... } } shapes Glazyr/Playwright may return.
  *
- * Returns { tokensIn: 0, tokensOut: 0 } if no usage field is found
- * rather than throwing — the caller decides whether to fall back.
+ * Priority order:
+ *   1. Standard usage field: { usage: { input_tokens, output_tokens } }
+ *      or nested            { result: { usage: { ... } } }
+ *   2. Glazyr inline text:  "tokens_this_read=N" in response content text.
+ *      Glazyr reports the tokens it served; we treat that as tokensOut (the
+ *      agent receives it) with tokensIn estimated via tiktoken on the args.
+ *   3. No metadata found — returns { tokensIn: 0, tokensOut: 0 }.
+ *      The caller should fall back to countTokens() on the serialised content.
  *
  * @param {unknown} mcpResponse
- * @returns {{ tokensIn: number, tokensOut: number }}
+ * @returns {{ tokensIn: number, tokensOut: number, source: 'usage'|'glazyr'|'none' }}
  */
 export function extractMcpUsage(mcpResponse) {
   if (!mcpResponse || typeof mcpResponse !== 'object') {
-    return { tokensIn: 0, tokensOut: 0 };
+    return { tokensIn: 0, tokensOut: 0, source: 'none' };
   }
 
-  // Try top-level usage
+  // 1. Standard usage field
   const usage = mcpResponse.usage ?? mcpResponse.result?.usage;
-
   if (usage && typeof usage === 'object') {
-    const tokensIn  = Number(usage.input_tokens  ?? usage.inputTokens  ?? 0);
-    const tokensOut = Number(usage.output_tokens ?? usage.outputTokens ?? 0);
-    return { tokensIn, tokensOut };
+    return {
+      tokensIn:  Number(usage.input_tokens  ?? usage.inputTokens  ?? 0),
+      tokensOut: Number(usage.output_tokens ?? usage.outputTokens ?? 0),
+      source:    'usage',
+    };
   }
 
-  return { tokensIn: 0, tokensOut: 0 };
+  // 2. Glazyr inline: scan content[].text for "tokens_this_read=N"
+  const contentItems = mcpResponse.content;
+  if (Array.isArray(contentItems)) {
+    for (const item of contentItems) {
+      if (item?.type === 'text' && typeof item.text === 'string') {
+        const m = item.text.match(/tokens_this_read=(\d+)/);
+        if (m) {
+          return {
+            tokensIn:  0,            // args counted separately via tiktoken
+            tokensOut: Number(m[1]),
+            source:    'glazyr',
+          };
+        }
+      }
+    }
+  }
+
+  return { tokensIn: 0, tokensOut: 0, source: 'none' };
 }
 
 /**
- * Accumulator returned by createCounter().
+ * Extract the full text content from an MCP response content array.
+ * Used as the string to count when no usage metadata is available.
  *
- * @typedef {Object} Counter
- * @property {function(Object): { tokensIn: number, tokensOut: number, durationMs: number }} recordMcp
- *   Call after each MCP tool-call response. Pass the response object and the
- *   tool name + start timestamp.
- * @property {function(string, string, string, number): { tokensIn: number, tokensOut: number, durationMs: number }} recordCdp
- *   Call after each CDP roundtrip. Pass requestStr, responseStr, cdpMethod, startMs.
- * @property {function(): import('./adapters/types.js').ActionRecord[]} getActions
- * @property {function(): { tokensIn: number, tokensOut: number, tokensTotal: number }} getTotals
+ * @param {unknown} mcpResponse
+ * @returns {string}
  */
+export function extractResponseText(mcpResponse) {
+  if (!mcpResponse?.content || !Array.isArray(mcpResponse.content)) return '';
+  return mcpResponse.content
+    .filter(item => item?.type === 'text')
+    .map(item => item.text ?? '')
+    .join('\n');
+}
 
 /**
  * Create a fresh per-run counter.
@@ -97,12 +127,35 @@ export function createCounter() {
 
   return {
     /**
-     * Record one MCP tool-call response.
+     * Record one MCP tool-call.
      *
-     * @param {{ response: unknown, tool: string, startMs: number }} opts
+     * Counting strategy:
+     *  - If response has a usage field: use it directly.
+     *  - If response has Glazyr inline tokens_this_read: use tokensOut from
+     *    that; count tokensIn via tiktoken on the serialised tool args.
+     *  - Otherwise (Playwright): count both via tiktoken on tool name+args
+     *    (tokensIn) and response text content (tokensOut).
+     *
+     * @param {{ response: unknown, tool: string, argsStr: string, startMs: number }} opts
+     *   argsStr — JSON.stringify(toolArgs) — used for tiktoken fallback
      */
-    recordMcp({ response, tool, startMs }) {
-      const { tokensIn, tokensOut } = extractMcpUsage(response);
+    recordMcp({ response, tool, argsStr = '{}', startMs }) {
+      const { tokensIn: usageIn, tokensOut: usageOut, source } = extractMcpUsage(response);
+      let tokensIn, tokensOut;
+
+      if (source === 'usage') {
+        tokensIn  = usageIn;
+        tokensOut = usageOut;
+      } else if (source === 'glazyr') {
+        // tokensOut = what Glazyr reports it served; tokensIn = args cost
+        tokensIn  = countTokens(tool + ' ' + argsStr);
+        tokensOut = usageOut;
+      } else {
+        // Playwright or unknown: tiktoken on args + response text
+        tokensIn  = countTokens(tool + ' ' + argsStr);
+        tokensOut = countTokens(extractResponseText(response));
+      }
+
       const durationMs = Date.now() - startMs;
       seq += 1;
       actions.push({ seq, tool, tokensIn, tokensOut, durationMs });
@@ -112,16 +165,16 @@ export function createCounter() {
     },
 
     /**
-     * Record one raw CDP roundtrip.
+     * Record one raw CDP roundtrip (tiktoken on both sides).
      *
      * @param {string} requestStr   - JSON-stringified CDP command
      * @param {string} responseStr  - JSON-stringified CDP response
-     * @param {string} method       - CDP method name, e.g. "DOM.getDocument"
+     * @param {string} method       - CDP method name
      * @param {number} startMs      - Date.now() before the call
      */
     recordCdp(requestStr, responseStr, method, startMs) {
-      const tokensIn  = countTokens(requestStr);
-      const tokensOut = countTokens(responseStr);
+      const tokensIn   = countTokens(requestStr);
+      const tokensOut  = countTokens(responseStr);
       const durationMs = Date.now() - startMs;
       seq += 1;
       actions.push({ seq, tool: method, tokensIn, tokensOut, durationMs });
