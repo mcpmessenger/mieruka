@@ -20,7 +20,7 @@
  * Output files: harness/results/<runId>-<stack>.json
  */
 
-import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'fs';
+import { readFileSync, writeFileSync, mkdirSync, existsSync, unlinkSync } from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { v4 as uuidv4 } from 'uuid';
@@ -30,6 +30,7 @@ import { runPlaywright } from './adapters/playwright.js';
 import { runCdp }        from './adapters/cdp.js';
 import { verify }        from './verifier.js';
 import { freeEncoder }   from './counter.js';
+import { checkRegression } from './regression.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const RESULTS_DIR  = path.join(__dirname, 'results');
@@ -131,8 +132,6 @@ function writeResult(runId, result) {
 
 // ── Regression check ──────────────────────────────────────────────────────────
 
-const REGRESSION_THRESHOLD = 0.10;  // 10% — matches design.md §8
-
 function regressionCheck(scenarioId, results) {
   if (!existsSync(BASELINES_FILE)) {
     console.error('No baselines.json found. Run with --update-baseline first.');
@@ -144,26 +143,10 @@ function regressionCheck(scenarioId, results) {
     console.error(`No baseline for scenarioId "${scenarioId}". Run with --update-baseline first.`);
     process.exit(1);
   }
-
-  let failed = false;
-  for (const result of results) {
-    const baseline = base[result.stack];
-    if (baseline == null) {
-      console.warn(`  [regression] No baseline for ${result.stack}/${scenarioId} — skipping`);
-      continue;
-    }
-    const pct = (result.tokensTotal - baseline) / baseline;
-    const label = pct >= 0 ? `+${(pct * 100).toFixed(1)}%` : `${(pct * 100).toFixed(1)}%`;
-    if (pct > REGRESSION_THRESHOLD) {
-      console.error(`  [regression] FAIL ${result.stack}/${scenarioId}: ${result.tokensTotal} tokens vs baseline ${baseline} (${label} > +${REGRESSION_THRESHOLD * 100}%)`);
-      failed = true;
-    } else {
-      console.log(`  [regression] OK   ${result.stack}/${scenarioId}: ${result.tokensTotal} tokens vs baseline ${baseline} (${label})`);
-    }
-  }
-  return !failed;
+  const { passed, lines } = checkRegression(base, results);
+  for (const l of lines) (l.ok ? console.log : console.error)(`  [regression] ${l.text}`);
+  return passed;
 }
-
 // ── Update baseline ───────────────────────────────────────────────────────────
 
 function updateBaseline(scenarioId, results) {
@@ -176,6 +159,32 @@ function updateBaseline(scenarioId, results) {
   }
   writeFileSync(BASELINES_FILE, JSON.stringify(baselines, null, 2));
   console.log(`Baselines updated for ${scenarioId}:`, baselines[scenarioId]);
+}
+
+// ── Single-run lock ───────────────────────────────────────────────────────────
+// Glazyr runs one shared browser, so two harness runs at once (two dashboard
+// tabs, or the regression hook firing during a run) would drive the same page
+// and corrupt each other's measurements. Only one run may hold this lock.
+
+const LOCK_FILE = path.join(RESULTS_DIR, '.run.lock');
+
+function acquireLock() {
+  mkdirSync(RESULTS_DIR, { recursive: true });
+  try {
+    writeFileSync(LOCK_FILE, String(process.pid), { flag: 'wx' });
+  } catch {
+    const holder = Number(readFileSync(LOCK_FILE, 'utf8'));
+    let alive = false;
+    try { process.kill(holder, 0); alive = true; } catch { /* holder is gone */ }
+    if (alive && holder !== process.pid) {
+      console.error(`Another benchmark run is in progress (pid ${holder}). Runs share one Glazyr browser, so they must not overlap.`);
+      process.exit(1);
+    }
+    writeFileSync(LOCK_FILE, String(process.pid));   // stale lock: take it over
+  }
+  process.on('exit', () => {
+    try { if (readFileSync(LOCK_FILE, 'utf8') === String(process.pid)) unlinkSync(LOCK_FILE); } catch { /* already gone */ }
+  });
 }
 
 // ── Main ──────────────────────────────────────────────────────────────────────
@@ -195,6 +204,7 @@ async function main() {
 
   console.log(`\nMieruka run — scenario:${scenarioId} model:${model} stacks:${stacks.join(',')}\n`);
 
+  acquireLock();
   const scenarioMod = await loadScenario(scenarioId);
   const runId       = uuidv4();
   const startedAt   = new Date().toISOString();
