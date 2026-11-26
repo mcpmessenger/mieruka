@@ -57,36 +57,38 @@ describe('S1 correctness check', () => {
 describe('S2 correctness check', () => {
   const baseResult = { scenarioId: 's2', stack: 'playwright', success: false };
 
-  test('passes with 3 matching domains and correct fact', () => {
-    const ctx = {
-      citationUrls:    ['https://en.wikipedia.org/wiki/A', 'https://bbc.co.uk/news/1', 'https://reuters.com/article/2'],
-      expectedDomains: ['wikipedia.org', 'bbc.co.uk', 'reuters.com'],
-      extractedFact:   'The capital of France is Paris',
-      expectedFact:    'Paris',
-    };
-    expect(verify({ ...baseResult }, ctx).success).toBe(true);
+  const W = 'https://en.wikipedia.org/wiki/';
+  const pages = (overrides = {}) => [
+    { url: W + 'Ada_Lovelace',      expectedFact: '1815', reportedUrl: W + 'Ada_Lovelace',      extractedFact: '1815' },
+    { url: W + 'Charles_Babbage',   expectedFact: '1791', reportedUrl: W + 'Charles_Babbage',   extractedFact: '1791' },
+    { url: W + 'Analytical_engine', expectedFact: '1837', reportedUrl: W + 'Analytical_engine', extractedFact: '1837' },
+  ].map(p => ({ ...p, ...(overrides[p.url.split('/').pop()] ?? {}) }));
+
+  test('passes when every page is cited and answered', () => {
+    const vr = verify({ ...baseResult }, { pages: pages() });
+    expect(vr.success).toBe(true);
+    expect(vr.reason).toMatch(/3\/3 pages/);
   });
 
-  test('fails with only 2 matching domains', () => {
-    const ctx = {
-      citationUrls:    ['https://wikipedia.org/a', 'https://bbc.co.uk/b'],
-      expectedDomains: ['wikipedia.org', 'bbc.co.uk', 'reuters.com'],
-      extractedFact:   'Paris',
-      expectedFact:    'Paris',
-    };
-    const vr = verify({ ...baseResult }, ctx);
+  test('fails when a later page was read only partially (fact missing)', () => {
+    const vr = verify({ ...baseResult }, { pages: pages({ Charles_Babbage: { extractedFact: null } }) });
     expect(vr.success).toBe(false);
-    expect(vr.reason).toMatch(/2\/3/);
+    expect(vr.reason).toMatch(/Charles_Babbage: fact not found/);
   });
 
-  test('fails when fact does not match', () => {
-    const ctx = {
-      citationUrls:    ['https://a.com', 'https://b.com', 'https://c.com'],
-      expectedDomains: ['a.com', 'b.com', 'c.com'],
-      extractedFact:   'London',
-      expectedFact:    'Paris',
-    };
-    expect(verify({ ...baseResult }, ctx).success).toBe(false);
+  test('fails when a page is not cited, even if the other two are', () => {
+    const vr = verify({ ...baseResult }, { pages: pages({ Analytical_engine: { reportedUrl: W + 'Ada_Lovelace' } }) });
+    expect(vr.success).toBe(false);
+    expect(vr.reason).toMatch(/Analytical_engine: not cited/);
+  });
+
+  test('fails when a fact is wrong', () => {
+    const vr = verify({ ...baseResult }, { pages: pages({ Ada_Lovelace: { extractedFact: '1852' } }) });
+    expect(vr.success).toBe(false);
+  });
+
+  test('fails when ctx.pages is missing', () => {
+    expect(verify({ ...baseResult }, {}).success).toBe(false);
   });
 });
 

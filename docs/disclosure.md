@@ -23,6 +23,19 @@ Neither Glazyr nor Playwright MCP returns standard `usage` fields in their MCP r
 
 The counting method used for each stack is shown on the dashboard About page.
 
+## Page settling (S2)
+
+Each stack must read a fully loaded page:
+
+- **Playwright MCP:** `browser_navigate` waits for the load event.
+- **Raw CDP:** `page.goto` waits for network idle (`networkidle2`).
+- **Glazyr:** `glazyr_navigate` returns once the URL is confirmed, which can be before the page has loaded. Before the agent reads the page, the harness (`harness/adapters/glazyr-settle.js`) waits for `document.readyState === 'complete'`, then for the DOM element count to stay unchanged for 750 ms. It checks over a read-only CDP connection to Glazyr's resident browser (default `http://localhost:9224`, override with `GLAZYR_CDP_URL`).
+  - The wait sends nothing through Glazyr's MCP server and serves nothing to the agent, so it costs zero tokens.
+  - The wait time is included in Glazyr's latency.
+  - Glazyr is not modified.
+
+Measured effect on S2 (Glazyr tokens, three runs each): 13,950 to 49,115 without the wait; 45,661 to 46,379 with it.
+
 ## Other dependencies
 
 | Package | Version | License | Role |

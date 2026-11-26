@@ -537,6 +537,17 @@ function renderAbout() {
       <li>Results are measured, not hardcoded. Baselines are committed in <code>harness/baselines.json</code>.</li>
     </ul>
 
+    <h2>Page settling (S2)</h2>
+    <p>Every stack must read a fully loaded page, or the token counts measure page-load timing instead of the stack.</p>
+    <ul>
+      <li><strong>Playwright MCP:</strong> <code>browser_navigate</code> waits for the load event. Measured S2 spread across runs: under 0.2%.</li>
+      <li><strong>Raw CDP:</strong> <code>page.goto</code> waits for network idle.</li>
+      <li><strong>Glazyr:</strong> <code>glazyr_navigate</code> returns once the URL is confirmed, which can be before the page loads. Unwaited reads of the same article ranged from 1,114 to 6,498 nodes.
+        Before the agent reads the page, the harness waits for <code>document.readyState === 'complete'</code> and then for the DOM element count to stay unchanged for 750&nbsp;ms.
+        It checks this over a read-only CDP connection to Glazyr's browser. Nothing goes through Glazyr's MCP server and nothing is served to the agent, so the wait costs <strong>zero tokens</strong>. The wait time <strong>is</strong> included in Glazyr's latency.</li>
+      <li>Glazyr's standard read level shortens long paragraphs in the middle. S2's fact checks are anchored on the words next to each answer, so they don't depend on where the cut falls. If the cut removes the answer, the task fails.</li>
+    </ul>
+
     <h2>Methodology</h2>
     <p>The harness (<code>harness/index.js</code>) runs all three adapters against the same task definition,
     model, and target site. The Verifier applies a deterministic correctness check per scenario.

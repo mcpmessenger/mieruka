@@ -90,31 +90,23 @@ registerCheck('s1', (_result, ctx) => {
 
 // ── S2: multi-page research with citations ────────────────────────────────────
 registerCheck('s2', (_result, ctx) => {
-  // ctx must contain:
-  //   ctx.citationUrls: string[]  — URLs found in the answer
-  //   ctx.expectedDomains: string[]  — domains at least 3 must appear in
-  //   ctx.extractedFact: string
-  //   ctx.expectedFact: string
-  if (!Array.isArray(ctx.citationUrls) || !Array.isArray(ctx.expectedDomains)) {
-    return { success: false, reason: 'ctx.citationUrls or ctx.expectedDomains not set' };
+  // ctx.pages: [{ url, expectedFact, reportedUrl, extractedFact }] — one per page.
+  // Every page must be cited (the stack reported landing on it) and answered
+  // (the fact was read from that page's output). No partial credit.
+  if (!Array.isArray(ctx.pages) || ctx.pages.length === 0) {
+    return { success: false, reason: 'ctx.pages not set' };
   }
-  const matchedDomains = ctx.expectedDomains.filter(domain =>
-    ctx.citationUrls.some(url => url.includes(domain))
-  );
-  if (matchedDomains.length < 3) {
-    return {
-      success: false,
-      reason: `Only ${matchedDomains.length}/3 required domains cited (${matchedDomains.join(', ')})`,
-    };
+  const problems = [];
+  for (const p of ctx.pages) {
+    const name = p.url.split('/').pop();
+    if (!p.reportedUrl || !p.reportedUrl.startsWith(p.url)) {
+      problems.push(`${name}: not cited (stack reported ${p.reportedUrl ?? 'no URL'})`);
+    } else if (p.extractedFact !== p.expectedFact) {
+      problems.push(`${name}: fact ${p.extractedFact ?? 'not found'}, expected ${p.expectedFact}`);
+    }
   }
-  if (!ctx.extractedFact || !ctx.expectedFact) {
-    return { success: false, reason: 'ctx.extractedFact or ctx.expectedFact not set' };
-  }
-  const factMatch = ctx.extractedFact.trim().toLowerCase().includes(ctx.expectedFact.trim().toLowerCase());
-  if (!factMatch) {
-    return { success: false, reason: `Fact mismatch: got "${ctx.extractedFact}", expected "${ctx.expectedFact}"` };
-  }
-  return { success: true, reason: `${matchedDomains.length} domains cited; fact matched` };
+  if (problems.length) return { success: false, reason: problems.join('; ') };
+  return { success: true, reason: `${ctx.pages.length}/${ctx.pages.length} pages cited and answered` };
 });
 
 // ── S3: Session Stitch ────────────────────────────────────────────────────────
