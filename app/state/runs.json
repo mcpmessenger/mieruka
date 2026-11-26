@@ -1,23 +1,23 @@
 {
   "runs": [
     {
-      "runId": "8dc00ae0-6114-45e1-9395-f307a243f3e2",
-      "startedAt": "2026-11-26T00:44:33.319Z",
+      "runId": "5d9c54c0-1c73-4601-b491-2dda6e8b31c9",
+      "startedAt": "2026-11-26T02:20:08.586Z",
       "scenarioId": "s1",
       "model": "claude-3-5-sonnet-20241022",
       "results": [
         {
           "stack": "cdp",
           "tokensIn": 45,
-          "tokensOut": 9196,
-          "tokensTotal": 9241,
+          "tokensOut": 9250,
+          "tokensTotal": 9295,
           "actions": [
             {
               "seq": 1,
               "tool": "Page.navigate+DOM.getDocument",
               "tokensIn": 21,
-              "tokensOut": 3936,
-              "durationMs": 988
+              "tokensOut": 3988,
+              "durationMs": 1638
             },
             {
               "seq": 2,
@@ -30,12 +30,12 @@
               "seq": 3,
               "tool": "DOM.getDocument",
               "tokensIn": 12,
-              "tokensOut": 1187,
+              "tokensOut": 1189,
               "durationMs": 2
             }
           ],
           "success": true,
-          "latencyMs": 5866,
+          "latencyMs": 6456,
           "scenarioId": "s1",
           "_scenarioContext": {
             "expectedFact": "httpbin.org",
@@ -44,10 +44,16 @@
           },
           "_verifyReason": "Form submitted (ok); fact matched",
           "model": "claude-3-5-sonnet-20241022",
-          "runId": "8dc00ae0-6114-45e1-9395-f307a243f3e2",
-          "startedAt": "2026-11-26T00:44:33.319Z"
+          "runId": "5d9c54c0-1c73-4601-b491-2dda6e8b31c9",
+          "startedAt": "2026-11-26T02:20:08.586Z"
         },
         {
+          "_glazyrDiag": {
+            "status": "# glazyr status\nurl: https://httpbin.org/post\ntitle: (none)\nseq: 3869\nstate_channel (shared memory): live\ncommand_channel (CDP): ok\nreads: 468  tokens_served_total: 742875\npage_targets: 1\ncommand/state target: agree\nstate_age_s: 0\nproducer: live (producer pid 3300)\nbridge_mode: resident (pid 2942, uptime_s: 82585, sessions_served: 346)\nlast_error: navigate to https://news.ycombinator.com/item?id=50637220 unconfirmed (state still shows https://github.com/openai/math/blob/main/preprints/The-matrix-multiplication-exponent-is-nine-fourths-November-24-2026/paper.pdf); relaunched the browser and retried",
+            "pageTargets": [
+              "https://httpbin.org/post"
+            ]
+          },
           "stack": "glazyr",
           "tokensIn": 105,
           "tokensOut": 842,
@@ -58,53 +64,67 @@
               "tool": "glazyr_navigate",
               "tokensIn": 16,
               "tokensOut": 72,
-              "durationMs": 779
+              "durationMs": 712,
+              "isError": false,
+              "head": "# url: https://httpbin.org/forms/post\n# total=79 nodes · links=0 · inputs=15 · headings=0\n# outline:\n# summary only - glazyr_peek for full state, glazyr_find to locate, glazyr_peek_subtree to zoom. Na"
             },
             {
               "seq": 2,
               "tool": "glazyr_peek",
               "tokensIn": 10,
               "tokensOut": 378,
-              "durationMs": 9
+              "durationMs": 8,
+              "isError": false,
+              "head": "# url: https://httpbin.org/forms/post\n# total=79 shown=40 merged=0 flattened=25 truncated=0 elided=2 (ws_text=2)\nroot\n  form action='/post'\n    paragraph\n      [23] input INPUT_TEXT name='custname' la"
             },
             {
               "seq": 3,
               "tool": "glazyr_type",
               "tokensIn": 16,
               "tokensOut": 40,
-              "durationMs": 17
+              "durationMs": 16,
+              "isError": false,
+              "head": "Glazyr: typed 7 chars into [23] FORM_CONTROL 'custname' → value='Mieruka' (bridge-asserted). Page state confirms it after the next navigation."
             },
             {
               "seq": 4,
               "tool": "glazyr_type",
               "tokensIn": 17,
               "tokensOut": 41,
-              "durationMs": 19
+              "durationMs": 19,
+              "isError": false,
+              "head": "Glazyr: typed 8 chars into [26] FORM_CONTROL 'custtel' → value='555-0100' (bridge-asserted). Page state confirms it after the next navigation."
             },
             {
               "seq": 5,
               "tool": "glazyr_type",
               "tokensIn": 18,
               "tokensOut": 42,
-              "durationMs": 17
+              "durationMs": 18,
+              "isError": false,
+              "head": "Glazyr: typed 16 chars into [29] FORM_CONTROL 'custemail' → value='test@mieruka.dev' (bridge-asserted). Page state confirms it after the next navigation."
             },
             {
               "seq": 6,
               "tool": "glazyr_type",
               "tokensIn": 18,
               "tokensOut": 41,
-              "durationMs": 19
+              "durationMs": 21,
+              "isError": false,
+              "head": "Glazyr: typed 9 chars into [64] FORM_CONTROL 'comments' → value='s1-batch4' (bridge-asserted). Page state confirms it after the next navigation."
             },
             {
               "seq": 7,
               "tool": "glazyr_click",
               "tokensIn": 10,
               "tokensOut": 228,
-              "durationMs": 575
+              "durationMs": 295,
+              "isError": false,
+              "head": "# url: https://httpbin.org/post\n# total=10 shown=4 merged=0 flattened=5 truncated=1 elided=0\nroot\n  text '{ \"args\": {}, \"headers\": { \"Accept\": \"text/html,application/xhtml+xml,application/xml;q=0.9,im"
             }
           ],
           "success": true,
-          "latencyMs": 1664,
+          "latencyMs": 1331,
           "scenarioId": "s1",
           "_scenarioContext": {
             "expectedFact": "httpbin.org",
@@ -113,88 +133,108 @@
           },
           "_verifyReason": "Form submitted (ok); fact matched",
           "model": "claude-3-5-sonnet-20241022",
-          "runId": "8dc00ae0-6114-45e1-9395-f307a243f3e2",
-          "startedAt": "2026-11-26T00:44:33.319Z"
+          "runId": "5d9c54c0-1c73-4601-b491-2dda6e8b31c9",
+          "startedAt": "2026-11-26T02:20:08.586Z"
         },
         {
           "stack": "playwright",
           "tokensIn": 152,
-          "tokensOut": 1784,
-          "tokensTotal": 1936,
+          "tokensOut": 1822,
+          "tokensTotal": 1974,
           "actions": [
             {
               "seq": 1,
               "tool": "glazyr_navigate",
               "tokensIn": 16,
               "tokensOut": 13,
-              "durationMs": 392
+              "durationMs": 284,
+              "isError": true,
+              "head": "### Error\nTool \"glazyr_navigate\" not found"
             },
             {
               "seq": 2,
               "tool": "browser_navigate",
               "tokensIn": 14,
               "tokensOut": 70,
-              "durationMs": 544
+              "durationMs": 690,
+              "isError": false,
+              "head": "### Ran Playwright code\n```js\nawait page.goto('https://httpbin.org/forms/post');\n```\n### Page\n- Page URL: https://httpbin.org/forms/post\n### Snapshot\n- [Snapshot](.playwright-mcp\\page-2026-11-26T02-20"
             },
             {
               "seq": 3,
               "tool": "browser_snapshot",
               "tokensIn": 3,
               "tokensOut": 494,
-              "durationMs": 10
+              "durationMs": 8,
+              "isError": false,
+              "head": "### Page\n- Page URL: https://httpbin.org/forms/post\n### Snapshot\n```yaml\n- generic [ref=e2]:\n  - paragraph [ref=e3]:\n    - generic [ref=e4]:\n      - text: \"Customer name:\"\n      - textbox \"Customer na"
             },
             {
               "seq": 4,
               "tool": "browser_type",
               "tokensIn": 24,
-              "tokensOut": 26,
-              "durationMs": 28
+              "tokensOut": 88,
+              "durationMs": 28,
+              "isError": false,
+              "head": "### Ran Playwright code\n```js\nawait page.locator('[name=custname]').fill('Mieruka');\n```\n### Page\n- Page URL: https://httpbin.org/forms/post\n- Console: 1 errors, 0 warnings\n### Events\n- New console en"
             },
             {
               "seq": 5,
               "tool": "browser_type",
               "tokensIn": 25,
               "tokensOut": 27,
-              "durationMs": 14
+              "durationMs": 11,
+              "isError": false,
+              "head": "### Ran Playwright code\n```js\nawait page.locator('[name=custtel]').fill('555-0100');\n```"
             },
             {
               "seq": 6,
               "tool": "browser_type",
               "tokensIn": 26,
               "tokensOut": 28,
-              "durationMs": 13
+              "durationMs": 10,
+              "isError": false,
+              "head": "### Ran Playwright code\n```js\nawait page.locator('[name=custemail]').fill('test@mieruka.dev');\n```"
             },
             {
               "seq": 7,
               "tool": "browser_type",
               "tokensIn": 24,
               "tokensOut": 27,
-              "durationMs": 22
+              "durationMs": 12,
+              "isError": false,
+              "head": "### Ran Playwright code\n```js\nawait page.locator('[name=comments]').fill('s1-batch4');\n```"
             },
             {
               "seq": 8,
               "tool": "browser_snapshot",
               "tokensIn": 3,
-              "tokensOut": 519,
-              "durationMs": 14
+              "tokensOut": 530,
+              "durationMs": 7,
+              "isError": false,
+              "head": "### Page\n- Page URL: https://httpbin.org/forms/post\n- Console: 1 errors, 0 warnings\n### Snapshot\n```yaml\n- generic [ref=e2]:\n  - paragraph [ref=e3]:\n    - generic [ref=e4]:\n      - text: \"Customer nam"
             },
             {
               "seq": 9,
               "tool": "browser_click",
               "tokensIn": 14,
-              "tokensOut": 109,
-              "durationMs": 658
+              "tokensOut": 74,
+              "durationMs": 661,
+              "isError": false,
+              "head": "### Ran Playwright code\n```js\nawait page.getByRole('button', { name: 'Submit order' }).click();\n```\n### Page\n- Page URL: https://httpbin.org/post\n### Snapshot\n- [Snapshot](.playwright-mcp\\page-2026-11"
             },
             {
               "seq": 10,
               "tool": "browser_snapshot",
               "tokensIn": 3,
               "tokensOut": 471,
-              "durationMs": 5
+              "durationMs": 4,
+              "isError": false,
+              "head": "### Page\n- Page URL: https://httpbin.org/post\n### Snapshot\n```yaml\n- generic [active] [ref=f1e1]: \"{ \\\"args\\\": {}, \\\"headers\\\": { \\\"Accept\\\": \\\"text/html,application/xhtml+xml,application/xml;q=0.9,im"
             }
           ],
           "success": true,
-          "latencyMs": 6280,
+          "latencyMs": 5446,
           "scenarioId": "s1",
           "_scenarioContext": {
             "expectedFact": "httpbin.org",
@@ -203,15 +243,15 @@
           },
           "_verifyReason": "Form submitted (ok); fact matched",
           "model": "claude-3-5-sonnet-20241022",
-          "runId": "8dc00ae0-6114-45e1-9395-f307a243f3e2",
-          "startedAt": "2026-11-26T00:44:33.319Z"
+          "runId": "5d9c54c0-1c73-4601-b491-2dda6e8b31c9",
+          "startedAt": "2026-11-26T02:20:08.586Z"
         }
       ],
       "receipt": {
-        "runId": "8dc00ae0-6114-45e1-9395-f307a243f3e2",
+        "runId": "5d9c54c0-1c73-4601-b491-2dda6e8b31c9",
         "scenarioId": "s1",
         "model": "claude-3-5-sonnet-20241022",
-        "generatedAt": "2026-11-26T00:45:02.387Z",
+        "generatedAt": "2026-11-26T02:24:07.835Z",
         "winner": "glazyr",
         "stacks": [
           {
@@ -219,27 +259,27 @@
             "tokensTotal": 947,
             "tokensPerCorrectTask": 947,
             "estimatedCostUSD": 0.003788,
-            "latencyMs": 1664,
+            "latencyMs": 1331,
             "success": true,
             "additionalTasks": null,
             "savingsSummary": null
           },
           {
             "stack": "playwright",
-            "tokensTotal": 1936,
-            "tokensPerCorrectTask": 1936,
-            "estimatedCostUSD": 0.007744,
-            "latencyMs": 6280,
+            "tokensTotal": 1974,
+            "tokensPerCorrectTask": 1974,
+            "estimatedCostUSD": 0.007896,
+            "latencyMs": 5446,
             "success": true,
             "additionalTasks": 1,
             "savingsSummary": "1 more task at the same budget"
           },
           {
             "stack": "cdp",
-            "tokensTotal": 9241,
-            "tokensPerCorrectTask": 9241,
-            "estimatedCostUSD": 0.036964,
-            "latencyMs": 5866,
+            "tokensTotal": 9295,
+            "tokensPerCorrectTask": 9295,
+            "estimatedCostUSD": 0.03718,
+            "latencyMs": 6456,
             "success": true,
             "additionalTasks": 8,
             "savingsSummary": "8 more tasks at the same budget"
@@ -248,290 +288,381 @@
       }
     },
     {
-      "runId": "cf18f13c-c701-4ef4-a417-0fae8311f787",
-      "startedAt": "2026-11-25T23:54:43.210Z",
+      "runId": "a45458c1-9e99-4efe-9c90-a8a4ff089a58",
+      "startedAt": "2026-11-26T02:20:34.467Z",
       "scenarioId": "s2",
       "model": "claude-3-5-sonnet-20241022",
       "results": [
         {
           "stack": "cdp",
           "tokensIn": 109,
-          "tokensOut": 3632128,
-          "tokensTotal": 3632237,
+          "tokensOut": 3620819,
+          "tokensTotal": 3620928,
           "actions": [
             {
               "seq": 1,
               "tool": "Page.navigate+DOM.getDocument",
               "tokensIn": 25,
-              "tokensOut": 702572,
-              "durationMs": 2473
+              "tokensOut": 702573,
+              "durationMs": 2152
             },
             {
               "seq": 2,
               "tool": "DOM.getDocument",
               "tokensIn": 12,
-              "tokensOut": 704589,
-              "durationMs": 622
+              "tokensOut": 704590,
+              "durationMs": 666
             },
             {
               "seq": 3,
               "tool": "Page.navigate+DOM.getDocument",
               "tokensIn": 24,
-              "tokensOut": 798949,
-              "durationMs": 1826
+              "tokensOut": 793294,
+              "durationMs": 1928
             },
             {
               "seq": 4,
               "tool": "DOM.getDocument",
               "tokensIn": 12,
-              "tokensOut": 800965,
-              "durationMs": 706
+              "tokensOut": 795309,
+              "durationMs": 745
             },
             {
               "seq": 5,
               "tool": "Page.navigate+DOM.getDocument",
               "tokensIn": 24,
               "tokensOut": 311537,
-              "durationMs": 1297
+              "durationMs": 1340
             },
             {
               "seq": 6,
               "tool": "DOM.getDocument",
               "tokensIn": 12,
               "tokensOut": 313516,
-              "durationMs": 281
+              "durationMs": 293
             }
           ],
           "success": true,
-          "latencyMs": 7783,
+          "latencyMs": 7651,
           "scenarioId": "s2",
           "_scenarioContext": {
-            "expectedFact": "1815",
-            "expectedDomains": [
-              "en.wikipedia.org",
-              "en.wikipedia.org",
-              "en.wikipedia.org"
-            ],
-            "citationUrls": [
-              "https://en.wikipedia.org/wiki/Ada_Lovelace",
-              "https://en.wikipedia.org/wiki/Charles_Babbage",
-              "https://en.wikipedia.org/wiki/Analytical_engine"
-            ],
-            "extractedFact": "1815"
+            "pages": [
+              {
+                "url": "https://en.wikipedia.org/wiki/Ada_Lovelace",
+                "question": "Ada Lovelace birth year",
+                "expectedFact": "1815",
+                "reportedUrl": "https://en.wikipedia.org/wiki/Ada_Lovelace",
+                "extractedFact": "1815"
+              },
+              {
+                "url": "https://en.wikipedia.org/wiki/Charles_Babbage",
+                "question": "Charles Babbage birth year",
+                "expectedFact": "1791",
+                "reportedUrl": "https://en.wikipedia.org/wiki/Charles_Babbage",
+                "extractedFact": "1791"
+              },
+              {
+                "url": "https://en.wikipedia.org/wiki/Analytical_engine",
+                "question": "Year the analytical engine was first described",
+                "expectedFact": "1837",
+                "reportedUrl": "https://en.wikipedia.org/wiki/Analytical_engine",
+                "extractedFact": "1837"
+              }
+            ]
           },
-          "_verifyReason": "3 domains cited; fact matched",
+          "_verifyReason": "3/3 pages cited and answered",
           "model": "claude-3-5-sonnet-20241022",
-          "runId": "cf18f13c-c701-4ef4-a417-0fae8311f787",
-          "startedAt": "2026-11-25T23:54:43.210Z"
+          "runId": "a45458c1-9e99-4efe-9c90-a8a4ff089a58",
+          "startedAt": "2026-11-26T02:20:34.467Z"
         },
         {
+          "_glazyrDiag": {
+            "status": "# glazyr status\nurl: https://en.wikipedia.org/wiki/Analytical_engine\ntitle: Analytical engine - Wikipedia\nseq: 3896\nstate_channel (shared memory): live\ncommand_channel (CDP): ok\nreads: 474  tokens_served_total: 788829\npage_targets: 1\ncommand/state target: agree\nstate_age_s: 0\nproducer: live (producer pid 3300)\nbridge_mode: resident (pid 2942, uptime_s: 82627, sessions_served: 348)\nlast_error: navigate to https://news.ycombinator.com/item?id=50637220 unconfirmed (state still shows https://github.com/openai/math/blob/main/preprints/The-matrix-multiplication-exponent-is-nine-fourths-November-24-2026/paper.pdf); relaunched the browser and retried",
+            "pageTargets": [
+              "https://en.wikipedia.org/wiki/Analytical_engine"
+            ]
+          },
           "stack": "glazyr",
-          "tokensIn": 80,
-          "tokensOut": 49035,
-          "tokensTotal": 49115,
+          "tokensIn": 88,
+          "tokensOut": 45954,
+          "tokensTotal": 46042,
           "actions": [
             {
               "seq": 1,
               "tool": "glazyr_navigate",
               "tokensIn": 20,
-              "tokensOut": 323,
-              "durationMs": 3067
+              "tokensOut": 302,
+              "durationMs": 1606,
+              "isError": false,
+              "head": "# url: https://en.wikipedia.org/wiki/Ada_Lovelace | title: Ada Lovelace - Wikipedia\n# total=3338 nodes · links=718 · inputs=13 · headings=28\n# outline:\n- heading 'Contents'\n- heading 'Ada Lovelace'\n- "
             },
             {
               "seq": 2,
               "tool": "glazyr_peek",
               "tokensIn": 10,
-              "tokensOut": 18804,
-              "durationMs": 69
+              "tokensOut": 16593,
+              "durationMs": 65,
+              "isError": false,
+              "head": "# url: https://en.wikipedia.org/wiki/Ada_Lovelace | title: Ada Lovelace - Wikipedia\n# total=5920 shown=545 merged=253 flattened=138 truncated=41 collapsed=235 elided=6 (bare_image=1 empty=4 ws_text=1)"
             },
             {
               "seq": 3,
               "tool": "glazyr_navigate",
               "tokensIn": 19,
               "tokensOut": 351,
-              "durationMs": 6281
+              "durationMs": 5562,
+              "isError": false,
+              "head": "# url: https://en.wikipedia.org/wiki/Charles_Babbage | title: Charles Babbage - Wikipedia\n# total=7284 nodes · links=1667 · inputs=12 · headings=38\n# outline:\n- heading 'Contents'\n- heading 'Charles B"
             },
             {
               "seq": 4,
               "tool": "glazyr_peek",
-              "tokensIn": 6,
-              "tokensOut": 19876,
-              "durationMs": 206
+              "tokensIn": 10,
+              "tokensOut": 18724,
+              "durationMs": 108,
+              "isError": false,
+              "head": "# url: https://en.wikipedia.org/wiki/Charles_Babbage | title: Charles Babbage - Wikipedia\n# total=7102 shown=560 merged=272 flattened=138 truncated=49 collapsed=249 elided=7 (bare_image=1 empty=4 ws_t"
             },
             {
               "seq": 5,
               "tool": "glazyr_navigate",
               "tokensIn": 19,
               "tokensOut": 165,
-              "durationMs": 1320
+              "durationMs": 1514,
+              "isError": false,
+              "head": "# url: https://en.wikipedia.org/wiki/Analytical_engine | title: Analytical engine - Wikipedia\n# total=2924 nodes · links=614 · inputs=8 · headings=13\n# outline:\n- heading 'Contents'\n- heading 'Analyti"
             },
             {
               "seq": 6,
               "tool": "glazyr_peek",
-              "tokensIn": 6,
-              "tokensOut": 9516,
-              "durationMs": 30
+              "tokensIn": 10,
+              "tokensOut": 9819,
+              "durationMs": 39,
+              "isError": false,
+              "head": "# url: https://en.wikipedia.org/wiki/Analytical_engine | title: Analytical engine - Wikipedia\n# total=3088 shown=339 merged=187 flattened=127 truncated=22 collapsed=75 elided=0\nroot\n  [25010] link 'Ju"
             }
           ],
           "success": true,
-          "latencyMs": 11190,
+          "latencyMs": 20083,
           "scenarioId": "s2",
           "_scenarioContext": {
-            "expectedFact": "1815",
-            "expectedDomains": [
-              "en.wikipedia.org",
-              "en.wikipedia.org",
-              "en.wikipedia.org"
+            "pages": [
+              {
+                "url": "https://en.wikipedia.org/wiki/Ada_Lovelace",
+                "question": "Ada Lovelace birth year",
+                "expectedFact": "1815",
+                "reportedUrl": "https://en.wikipedia.org/wiki/Ada_Lovelace",
+                "extractedFact": "1815"
+              },
+              {
+                "url": "https://en.wikipedia.org/wiki/Charles_Babbage",
+                "question": "Charles Babbage birth year",
+                "expectedFact": "1791",
+                "reportedUrl": "https://en.wikipedia.org/wiki/Charles_Babbage",
+                "extractedFact": "1791"
+              },
+              {
+                "url": "https://en.wikipedia.org/wiki/Analytical_engine",
+                "question": "Year the analytical engine was first described",
+                "expectedFact": "1837",
+                "reportedUrl": "https://en.wikipedia.org/wiki/Analytical_engine",
+                "extractedFact": "1837"
+              }
             ],
-            "citationUrls": [
-              "https://en.wikipedia.org/wiki/Ada_Lovelace",
-              "https://en.wikipedia.org/wiki/Charles_Babbage",
-              "https://en.wikipedia.org/wiki/Analytical_engine"
-            ],
-            "extractedFact": "1815"
+            "settle": [
+              {
+                "page": "Ada_Lovelace",
+                "url": "https://en.wikipedia.org/wiki/Ada_Lovelace",
+                "readyState": "complete",
+                "domElements": 6261,
+                "waitedMs": 5204,
+                "settled": true
+              },
+              {
+                "page": "Charles_Babbage",
+                "url": "https://en.wikipedia.org/wiki/Charles_Babbage",
+                "readyState": "complete",
+                "domElements": 7034,
+                "waitedMs": 3778,
+                "settled": true
+              },
+              {
+                "page": "Analytical_engine",
+                "url": "https://en.wikipedia.org/wiki/Analytical_engine",
+                "readyState": "complete",
+                "domElements": 2852,
+                "waitedMs": 1988,
+                "settled": true
+              }
+            ]
           },
-          "_verifyReason": "3 domains cited; fact matched",
+          "_verifyReason": "3/3 pages cited and answered",
           "model": "claude-3-5-sonnet-20241022",
-          "runId": "cf18f13c-c701-4ef4-a417-0fae8311f787",
-          "startedAt": "2026-11-25T23:54:43.208Z"
+          "runId": "a45458c1-9e99-4efe-9c90-a8a4ff089a58",
+          "startedAt": "2026-11-26T02:20:34.467Z"
         },
         {
           "stack": "playwright",
           "tokensIn": 81,
-          "tokensOut": 295037,
-          "tokensTotal": 295118,
+          "tokensOut": 295454,
+          "tokensTotal": 295535,
           "actions": [
             {
               "seq": 1,
               "tool": "glazyr_navigate",
               "tokensIn": 20,
               "tokensOut": 13,
-              "durationMs": 310
+              "durationMs": 294,
+              "isError": true,
+              "head": "### Error\nTool \"glazyr_navigate\" not found"
             },
             {
               "seq": 2,
               "tool": "browser_navigate",
               "tokensIn": 18,
               "tokensOut": 89,
-              "durationMs": 1538
+              "durationMs": 1062,
+              "isError": false,
+              "head": "### Ran Playwright code\n```js\nawait page.goto('https://en.wikipedia.org/wiki/Ada_Lovelace');\n```\n### Page\n- Page URL: https://en.wikipedia.org/wiki/Ada_Lovelace\n- Page Title: Ada Lovelace - Wikipedia\n"
             },
             {
               "seq": 3,
               "tool": "browser_snapshot",
               "tokensIn": 3,
-              "tokensOut": 106778,
-              "durationMs": 362
+              "tokensOut": 106786,
+              "durationMs": 335,
+              "isError": false,
+              "head": "### Page\n- Page URL: https://en.wikipedia.org/wiki/Ada_Lovelace\n- Page Title: Ada Lovelace - Wikipedia\n### Snapshot\n```yaml\n- generic [active] [ref=e1]:\n  - link \"Jump to content\" [ref=e2] [cursor=poi"
             },
             {
               "seq": 4,
               "tool": "browser_navigate",
               "tokensIn": 17,
-              "tokensOut": 86,
-              "durationMs": 741
+              "tokensOut": 123,
+              "durationMs": 955,
+              "isError": false,
+              "head": "### Ran Playwright code\n```js\nawait page.goto('https://en.wikipedia.org/wiki/Charles_Babbage');\n```\n### Page\n- Page URL: https://en.wikipedia.org/wiki/Charles_Babbage\n- Page Title: Charles Babbage - W"
             },
             {
               "seq": 5,
               "tool": "browser_snapshot",
               "tokensIn": 3,
-              "tokensOut": 136405,
-              "durationMs": 363
+              "tokensOut": 136885,
+              "durationMs": 390,
+              "isError": false,
+              "head": "### Page\n- Page URL: https://en.wikipedia.org/wiki/Charles_Babbage\n- Page Title: Charles Babbage - Wikipedia\n### Snapshot\n```yaml\n- generic [active] [ref=f1e1]:\n  - link \"Jump to content\" [ref=f1e2] ["
             },
             {
               "seq": 6,
               "tool": "browser_navigate",
               "tokensIn": 17,
               "tokensOut": 86,
-              "durationMs": 477
+              "durationMs": 421,
+              "isError": false,
+              "head": "### Ran Playwright code\n```js\nawait page.goto('https://en.wikipedia.org/wiki/Analytical_engine');\n```\n### Page\n- Page URL: https://en.wikipedia.org/wiki/Analytical_engine\n- Page Title: Analytical engi"
             },
             {
               "seq": 7,
               "tool": "browser_snapshot",
               "tokensIn": 3,
-              "tokensOut": 51580,
-              "durationMs": 349
+              "tokensOut": 51472,
+              "durationMs": 146,
+              "isError": false,
+              "head": "### Page\n- Page URL: https://en.wikipedia.org/wiki/Analytical_engine\n- Page Title: Analytical engine - Wikipedia\n### Snapshot\n```yaml\n- generic [active] [ref=f2e1]:\n  - link \"Jump to content\" [ref=f2e"
             }
           ],
           "success": true,
-          "latencyMs": 8049,
+          "latencyMs": 7449,
           "scenarioId": "s2",
           "_scenarioContext": {
-            "expectedFact": "1815",
-            "expectedDomains": [
-              "en.wikipedia.org",
-              "en.wikipedia.org",
-              "en.wikipedia.org"
-            ],
-            "citationUrls": [
-              "https://en.wikipedia.org/wiki/Ada_Lovelace",
-              "https://en.wikipedia.org/wiki/Charles_Babbage",
-              "https://en.wikipedia.org/wiki/Analytical_engine"
-            ],
-            "extractedFact": "1815"
+            "pages": [
+              {
+                "url": "https://en.wikipedia.org/wiki/Ada_Lovelace",
+                "question": "Ada Lovelace birth year",
+                "expectedFact": "1815",
+                "reportedUrl": "https://en.wikipedia.org/wiki/Ada_Lovelace",
+                "extractedFact": "1815"
+              },
+              {
+                "url": "https://en.wikipedia.org/wiki/Charles_Babbage",
+                "question": "Charles Babbage birth year",
+                "expectedFact": "1791",
+                "reportedUrl": "https://en.wikipedia.org/wiki/Charles_Babbage",
+                "extractedFact": "1791"
+              },
+              {
+                "url": "https://en.wikipedia.org/wiki/Analytical_engine",
+                "question": "Year the analytical engine was first described",
+                "expectedFact": "1837",
+                "reportedUrl": "https://en.wikipedia.org/wiki/Analytical_engine",
+                "extractedFact": "1837"
+              }
+            ]
           },
-          "_verifyReason": "3 domains cited; fact matched",
+          "_verifyReason": "3/3 pages cited and answered",
           "model": "claude-3-5-sonnet-20241022",
-          "runId": "cf18f13c-c701-4ef4-a417-0fae8311f787",
-          "startedAt": "2026-11-25T23:54:43.209Z"
+          "runId": "a45458c1-9e99-4efe-9c90-a8a4ff089a58",
+          "startedAt": "2026-11-26T02:20:34.467Z"
         }
       ],
       "receipt": {
-        "runId": "cf18f13c-c701-4ef4-a417-0fae8311f787",
+        "runId": "a45458c1-9e99-4efe-9c90-a8a4ff089a58",
         "scenarioId": "s2",
         "model": "claude-3-5-sonnet-20241022",
-        "generatedAt": "2026-11-26T00:45:02.389Z",
+        "generatedAt": "2026-11-26T02:24:07.835Z",
         "winner": "glazyr",
         "stacks": [
           {
             "stack": "glazyr",
-            "tokensTotal": 49115,
-            "tokensPerCorrectTask": 49115,
-            "estimatedCostUSD": 0.19646,
-            "latencyMs": 11190,
+            "tokensTotal": 46042,
+            "tokensPerCorrectTask": 46042,
+            "estimatedCostUSD": 0.184168,
+            "latencyMs": 20083,
             "success": true,
             "additionalTasks": null,
             "savingsSummary": null
           },
           {
             "stack": "playwright",
-            "tokensTotal": 295118,
-            "tokensPerCorrectTask": 295118,
-            "estimatedCostUSD": 1.180472,
-            "latencyMs": 8049,
+            "tokensTotal": 295535,
+            "tokensPerCorrectTask": 295535,
+            "estimatedCostUSD": 1.18214,
+            "latencyMs": 7449,
             "success": true,
             "additionalTasks": 5,
             "savingsSummary": "5 more tasks at the same budget"
           },
           {
             "stack": "cdp",
-            "tokensTotal": 3632237,
-            "tokensPerCorrectTask": 3632237,
-            "estimatedCostUSD": 14.528948,
-            "latencyMs": 7783,
+            "tokensTotal": 3620928,
+            "tokensPerCorrectTask": 3620928,
+            "estimatedCostUSD": 14.483712,
+            "latencyMs": 7651,
             "success": true,
-            "additionalTasks": 72,
-            "savingsSummary": "72 more tasks at the same budget"
+            "additionalTasks": 77,
+            "savingsSummary": "77 more tasks at the same budget"
           }
         ]
       }
     },
     {
-      "runId": "1e73a235-c40a-426b-9a34-070250c6cc01",
-      "startedAt": "2026-11-25T23:55:46.401Z",
+      "runId": "c2135736-c470-4af3-9308-c91c3e37842d",
+      "startedAt": "2026-11-26T02:21:28.156Z",
       "scenarioId": "s3",
       "model": "claude-3-5-sonnet-20241022",
       "results": [
         {
           "stack": "cdp",
           "tokensIn": 45,
-          "tokensOut": 9143,
-          "tokensTotal": 9188,
+          "tokensOut": 9195,
+          "tokensTotal": 9240,
           "actions": [
             {
               "seq": 1,
               "tool": "Page.navigate+DOM.getDocument",
               "tokensIn": 21,
-              "tokensOut": 3931,
-              "durationMs": 988
+              "tokensOut": 3982,
+              "durationMs": 992
             },
             {
               "seq": 2,
@@ -544,20 +675,22 @@
               "seq": 3,
               "tool": "DOM.getDocument",
               "tokensIn": 12,
-              "tokensOut": 1178,
+              "tokensOut": 1179,
               "durationMs": 2
             }
           ],
           "success": true,
-          "latencyMs": 5679,
+          "latencyMs": 5688,
           "scenarioId": "s3",
           "_scenarioContext": {
             "s3Phase": 2,
+            "launcherKill": null,
             "preKillSnapshot": {
               "custname": "Mieruka",
               "custemail": "stitch@mieruka.dev",
               "comments": "s3-pre-kill"
             },
+            "resumeMode": "cold-restart",
             "postResumeSnapshot": {
               "custname": "Mieruka",
               "custemail": "stitch@mieruka.dev",
@@ -567,50 +700,83 @@
           },
           "_verifyReason": "State resumed correctly; form submitted",
           "model": "claude-3-5-sonnet-20241022",
-          "_phase1Tokens": 7999,
-          "_tokensToResume": 9188,
-          "_totalBothPhases": 17187,
-          "runId": "1e73a235-c40a-426b-9a34-070250c6cc01",
-          "startedAt": "2026-11-25T23:55:46.401Z"
+          "_phase1Tokens": 8049,
+          "_tokensToResume": 9240,
+          "_totalBothPhases": 17289,
+          "runId": "c2135736-c470-4af3-9308-c91c3e37842d",
+          "startedAt": "2026-11-26T02:21:28.156Z"
         },
         {
+          "_process": {
+            "launcherPid": 11253,
+            "launcherCandidates": [
+              11253
+            ],
+            "residentAtStart": {
+              "bridges": [
+                1483,
+                2942
+              ],
+              "browser": [
+                3300
+              ]
+            }
+          },
+          "_glazyrDiag": {
+            "status": "# glazyr status\nurl: https://httpbin.org/post\ntitle: (none)\nseq: 3994\nstate_channel (shared memory): live\ncommand_channel (CDP): ok\nreads: 478  tokens_served_total: 789972\npage_targets: 1\ncommand/state target: agree\nstate_age_s: 0\nproducer: live (producer pid 3300)\nbridge_mode: resident (pid 2942, uptime_s: 82663, sessions_served: 352)\nlast_error: navigate to https://news.ycombinator.com/item?id=50637220 unconfirmed (state still shows https://github.com/openai/math/blob/main/preprints/The-matrix-multiplication-exponent-is-nine-fourths-November-24-2026/paper.pdf); relaunched the browser and retried",
+            "pageTargets": [
+              "https://httpbin.org/post"
+            ]
+          },
           "stack": "glazyr",
-          "tokensIn": 22,
-          "tokensOut": 536,
-          "tokensTotal": 558,
+          "tokensIn": 37,
+          "tokensOut": 733,
+          "tokensTotal": 770,
           "actions": [
             {
               "seq": 1,
               "tool": "glazyr_peek",
-              "tokensIn": 6,
+              "tokensIn": 10,
               "tokensOut": 468,
-              "durationMs": 8
+              "durationMs": 7,
+              "isError": false,
+              "head": "# url: https://httpbin.org/forms/post\n# total=81 shown=43 merged=0 flattened=25 truncated=0 elided=1 (ws_text=1)\nroot\n  form action='/post'\n    paragraph\n      [24] input INPUT_TEXT name='custname' va"
             },
             {
               "seq": 2,
-              "tool": "glazyr_peek",
-              "tokensIn": 10,
-              "tokensOut": 34,
-              "durationMs": 5
+              "tool": "glazyr_type",
+              "tokensIn": 17,
+              "tokensOut": 40,
+              "durationMs": 12,
+              "isError": false,
+              "head": "Glazyr: typed 10 chars into [64] FORM_CONTROL 'comments' → value='s3-resumed' (bridge-asserted). Page state confirms it after the next navigation."
             },
             {
               "seq": 3,
-              "tool": "glazyr_peek",
-              "tokensIn": 6,
-              "tokensOut": 34,
-              "durationMs": 5
+              "tool": "glazyr_click",
+              "tokensIn": 10,
+              "tokensOut": 225,
+              "durationMs": 387,
+              "isError": false,
+              "head": "# url: https://httpbin.org/post\n# total=10 shown=4 merged=0 flattened=5 truncated=1 elided=0\nroot\n  text '{ \"args\": {}, \"headers\": { \"Accept\": \"text/html,application/xhtml+xml,application/xml;q=0.9,im"
             }
           ],
           "success": true,
-          "latencyMs": 223,
+          "latencyMs": 917,
           "scenarioId": "s3",
           "_scenarioContext": {
             "s3Phase": 2,
+            "launcherKill": {
+              "pid": 11202,
+              "signal": "SIGKILL",
+              "dead": true
+            },
             "preKillSnapshot": {
               "custname": "Mieruka",
               "custemail": "stitch@mieruka.dev",
               "comments": "s3-pre-kill"
             },
+            "resumeMode": "reattached",
             "postResumeSnapshot": {
               "custname": "Mieruka",
               "custemail": "stitch@mieruka.dev",
@@ -620,85 +786,157 @@
           },
           "_verifyReason": "State resumed correctly; form submitted",
           "model": "claude-3-5-sonnet-20241022",
+          "_stitch": {
+            "killedLauncherPid": 11202,
+            "kill": {
+              "pid": 11202,
+              "signal": "SIGKILL",
+              "dead": true
+            },
+            "newLauncherPid": 11253,
+            "residentBeforeKill": {
+              "bridges": [
+                1483,
+                2942
+              ],
+              "browser": [
+                3300
+              ]
+            },
+            "residentAfterKill": {
+              "bridges": [
+                1483,
+                2942
+              ],
+              "browser": [
+                3300
+              ]
+            },
+            "residentAtResume": {
+              "bridges": [
+                1483,
+                2942
+              ],
+              "browser": [
+                3300
+              ]
+            }
+          },
           "_phase1Tokens": 653,
-          "_tokensToResume": 558,
-          "_totalBothPhases": 1211,
-          "runId": "1e73a235-c40a-426b-9a34-070250c6cc01",
-          "startedAt": "2026-11-25T23:55:46.401Z"
+          "_tokensToResume": 770,
+          "_totalBothPhases": 1423,
+          "runId": "c2135736-c470-4af3-9308-c91c3e37842d",
+          "startedAt": "2026-11-26T02:21:28.156Z"
         },
         {
           "stack": "playwright",
-          "tokensIn": 111,
-          "tokensOut": 1290,
-          "tokensTotal": 1401,
+          "tokensIn": 184,
+          "tokensOut": 1403,
+          "tokensTotal": 1587,
           "actions": [
             {
               "seq": 1,
               "tool": "glazyr_peek",
-              "tokensIn": 6,
+              "tokensIn": 10,
               "tokensOut": 13,
-              "durationMs": 292
+              "durationMs": 299,
+              "isError": true,
+              "head": "### Error\nTool \"glazyr_peek\" not found"
             },
             {
               "seq": 2,
               "tool": "browser_navigate",
               "tokensIn": 14,
               "tokensOut": 70,
-              "durationMs": 258
+              "durationMs": 340,
+              "isError": false,
+              "head": "### Ran Playwright code\n```js\nawait page.goto('https://httpbin.org/forms/post');\n```\n### Page\n- Page URL: https://httpbin.org/forms/post\n### Snapshot\n- [Snapshot](.playwright-mcp\\page-2026-11-26T02-21"
             },
             {
               "seq": 3,
               "tool": "browser_type",
               "tokensIn": 23,
               "tokensOut": 88,
-              "durationMs": 27
+              "durationMs": 30,
+              "isError": false,
+              "head": "### Ran Playwright code\n```js\nawait page.locator('[name=custname]').fill('Mieruka');\n```\n### Page\n- Page URL: https://httpbin.org/forms/post\n- Console: 1 errors, 0 warnings\n### Events\n- New console en"
             },
             {
               "seq": 4,
               "tool": "browser_type",
               "tokensIn": 26,
               "tokensOut": 29,
-              "durationMs": 12
+              "durationMs": 13,
+              "isError": false,
+              "head": "### Ran Playwright code\n```js\nawait page.locator('[name=custemail]').fill('stitch@mieruka.dev');\n```"
             },
             {
               "seq": 5,
               "tool": "browser_type",
-              "tokensIn": 22,
-              "tokensOut": 26,
-              "durationMs": 12
+              "tokensIn": 23,
+              "tokensOut": 27,
+              "durationMs": 13,
+              "isError": false,
+              "head": "### Ran Playwright code\n```js\nawait page.locator('[name=comments]').fill('s3-pre-kill');\n```"
             },
             {
               "seq": 6,
-              "tool": "browser_snapshot",
-              "tokensIn": 3,
-              "tokensOut": 523,
-              "durationMs": 9
+              "tool": "browser_evaluate",
+              "tokensIn": 46,
+              "tokensOut": 86,
+              "durationMs": 507,
+              "isError": false,
+              "head": "### Result\n\"{\\\"custname\\\":\\\"Mieruka\\\",\\\"custemail\\\":\\\"stitch@mieruka.dev\\\",\\\"comments\\\":\\\"s3-pre-kill\\\"}\"\n### Ran Playwright code\n```js\nawait page.evaluate('() => JSON.stringify(Object.fromEntries([\"c"
             },
             {
               "seq": 7,
-              "tool": "browser_click",
-              "tokensIn": 14,
-              "tokensOut": 74,
-              "durationMs": 640
+              "tool": "browser_type",
+              "tokensIn": 22,
+              "tokensOut": 26,
+              "durationMs": 10,
+              "isError": false,
+              "head": "### Ran Playwright code\n```js\nawait page.locator('[name=comments]').fill('s3-resumed');\n```"
             },
             {
               "seq": 8,
               "tool": "browser_snapshot",
               "tokensIn": 3,
+              "tokensOut": 523,
+              "durationMs": 8,
+              "isError": false,
+              "head": "### Page\n- Page URL: https://httpbin.org/forms/post\n- Console: 1 errors, 0 warnings\n### Snapshot\n```yaml\n- generic [ref=e2]:\n  - paragraph [ref=e3]:\n    - generic [ref=e4]:\n      - text: \"Customer nam"
+            },
+            {
+              "seq": 9,
+              "tool": "browser_click",
+              "tokensIn": 14,
+              "tokensOut": 74,
+              "durationMs": 629,
+              "isError": false,
+              "head": "### Ran Playwright code\n```js\nawait page.getByRole('button', { name: 'Submit order' }).click();\n```\n### Page\n- Page URL: https://httpbin.org/post\n### Snapshot\n- [Snapshot](.playwright-mcp\\page-2026-11"
+            },
+            {
+              "seq": 10,
+              "tool": "browser_snapshot",
+              "tokensIn": 3,
               "tokensOut": 467,
-              "durationMs": 5
+              "durationMs": 5,
+              "isError": false,
+              "head": "### Page\n- Page URL: https://httpbin.org/post\n### Snapshot\n```yaml\n- generic [active] [ref=f1e1]: \"{ \\\"args\\\": {}, \\\"headers\\\": { \\\"Accept\\\": \\\"text/html,application/xhtml+xml,application/xml;q=0.9,im"
             }
           ],
           "success": true,
-          "latencyMs": 4951,
+          "latencyMs": 5608,
           "scenarioId": "s3",
           "_scenarioContext": {
             "s3Phase": 2,
+            "launcherKill": null,
             "preKillSnapshot": {
               "custname": "Mieruka",
               "custemail": "stitch@mieruka.dev",
               "comments": "s3-pre-kill"
             },
+            "resumeMode": "cold-restart",
             "postResumeSnapshot": {
               "custname": "Mieruka",
               "custemail": "stitch@mieruka.dev",
@@ -708,82 +946,82 @@
           },
           "_verifyReason": "State resumed correctly; form submitted",
           "model": "claude-3-5-sonnet-20241022",
-          "_phase1Tokens": 329,
-          "_tokensToResume": 1401,
-          "_totalBothPhases": 1730,
-          "runId": "1e73a235-c40a-426b-9a34-070250c6cc01",
-          "startedAt": "2026-11-25T23:55:46.401Z"
+          "_phase1Tokens": 267,
+          "_tokensToResume": 1587,
+          "_totalBothPhases": 1854,
+          "runId": "c2135736-c470-4af3-9308-c91c3e37842d",
+          "startedAt": "2026-11-26T02:21:28.156Z"
         }
       ],
       "receipt": {
-        "runId": "1e73a235-c40a-426b-9a34-070250c6cc01",
+        "runId": "c2135736-c470-4af3-9308-c91c3e37842d",
         "scenarioId": "s3",
         "model": "claude-3-5-sonnet-20241022",
-        "generatedAt": "2026-11-26T00:45:02.389Z",
+        "generatedAt": "2026-11-26T02:24:07.835Z",
         "winner": "glazyr",
         "stacks": [
           {
             "stack": "glazyr",
-            "tokensTotal": 558,
-            "tokensPerCorrectTask": 558,
-            "estimatedCostUSD": 0.002232,
-            "latencyMs": 223,
+            "tokensTotal": 770,
+            "tokensPerCorrectTask": 770,
+            "estimatedCostUSD": 0.00308,
+            "latencyMs": 917,
             "success": true,
             "additionalTasks": null,
             "savingsSummary": null
           },
           {
             "stack": "playwright",
-            "tokensTotal": 1401,
-            "tokensPerCorrectTask": 1401,
-            "estimatedCostUSD": 0.005604,
-            "latencyMs": 4951,
+            "tokensTotal": 1587,
+            "tokensPerCorrectTask": 1587,
+            "estimatedCostUSD": 0.006348,
+            "latencyMs": 5608,
             "success": true,
             "additionalTasks": 1,
             "savingsSummary": "1 more task at the same budget"
           },
           {
             "stack": "cdp",
-            "tokensTotal": 9188,
-            "tokensPerCorrectTask": 9188,
-            "estimatedCostUSD": 0.036752,
-            "latencyMs": 5679,
+            "tokensTotal": 9240,
+            "tokensPerCorrectTask": 9240,
+            "estimatedCostUSD": 0.03696,
+            "latencyMs": 5688,
             "success": true,
-            "additionalTasks": 15,
-            "savingsSummary": "15 more tasks at the same budget"
+            "additionalTasks": 11,
+            "savingsSummary": "11 more tasks at the same budget"
           }
         ]
       }
     },
     {
-      "runId": "67f2bcb8-d45a-4671-86c4-33bf3bc1fa14",
-      "startedAt": "2026-11-25T23:58:01.505Z",
+      "runId": "54bca26f-c52d-4ef8-9ed2-10135d872642",
+      "startedAt": "2026-11-26T02:22:04.547Z",
       "scenarioId": "s4",
       "model": "claude-3-5-sonnet-20241022",
       "results": [
         {
           "stack": "cdp",
           "tokensIn": 35,
-          "tokensOut": 250290,
-          "tokensTotal": 250325,
+          "tokensOut": 246088,
+          "tokensTotal": 246123,
           "actions": [
             {
               "seq": 1,
               "tool": "Page.navigate+DOM.getDocument",
               "tokensIn": 23,
-              "tokensOut": 124148,
-              "durationMs": 1410
+              "tokensOut": 122047,
+              "durationMs": 1474
             },
             {
               "seq": 2,
               "tool": "DOM.getDocument",
               "tokensIn": 12,
-              "tokensOut": 126142,
-              "durationMs": 114
+              "tokensOut": 124041,
+              "durationMs": 120
             }
           ],
           "success": true,
-          "latencyMs": 2064,
+          "latencyMs": 2087,
           "scenarioId": "s4",
           "_scenarioContext": {
             "expectedText": "plain text is a loose term for unformatted text",
@@ -791,41 +1029,51 @@
           },
           "_verifyReason": "Key phrase found in extracted text",
           "model": "claude-3-5-sonnet-20241022",
-          "runId": "67f2bcb8-d45a-4671-86c4-33bf3bc1fa14",
-          "startedAt": "2026-11-25T23:58:01.505Z"
+          "runId": "54bca26f-c52d-4ef8-9ed2-10135d872642",
+          "startedAt": "2026-11-26T02:22:04.547Z"
         },
         {
+          "_glazyrDiag": {
+            "status": "# glazyr status\nurl: https://en.wikipedia.org/wiki/Plain_text\ntitle: Plain text - Wikipedia\nseq: 3996\nstate_channel (shared memory): live\ncommand_channel (CDP): ok\nreads: 480  tokens_served_total: 794975\npage_targets: 1\ncommand/state target: agree\nstate_age_s: 0\nproducer: live (producer pid 3300)\nbridge_mode: resident (pid 2942, uptime_s: 82701, sessions_served: 354)\nlast_error: navigate to https://news.ycombinator.com/item?id=50637220 unconfirmed (state still shows https://github.com/openai/math/blob/main/preprints/The-matrix-multiplication-exponent-is-nine-fourths-November-24-2026/paper.pdf); relaunched the browser and retried",
+            "pageTargets": [
+              "https://en.wikipedia.org/wiki/Plain_text"
+            ]
+          },
           "stack": "glazyr",
           "tokensIn": 28,
-          "tokensOut": 5358,
-          "tokensTotal": 5386,
+          "tokensOut": 5003,
+          "tokensTotal": 5031,
           "actions": [
             {
               "seq": 1,
               "tool": "glazyr_navigate",
               "tokensIn": 18,
               "tokensOut": 130,
-              "durationMs": 324
+              "durationMs": 848,
+              "isError": false,
+              "head": "# url: https://en.wikipedia.org/wiki/Plain_text | title: Plain text - Wikipedia\n# total=1048 nodes · links=218 · inputs=8 · headings=8\n# outline:\n- heading 'Contents'\n- heading 'Plain text'\n- heading "
             },
             {
               "seq": 2,
               "tool": "glazyr_peek",
               "tokensIn": 10,
-              "tokensOut": 5228,
-              "durationMs": 23
+              "tokensOut": 4873,
+              "durationMs": 25,
+              "isError": false,
+              "head": "# url: https://en.wikipedia.org/wiki/Plain_text | title: Plain text - Wikipedia\n# total=1146 shown=217 merged=90 flattened=128 truncated=8 elided=1 (empty=1)\nroot\n  [753] link 'Jump to content' -> /wi"
             }
           ],
           "success": true,
-          "latencyMs": 560,
+          "latencyMs": 1121,
           "scenarioId": "s4",
           "_scenarioContext": {
             "expectedText": "plain text is a loose term for unformatted text",
-            "extractedText": "In computing [5092] -> /wiki/Computing , plain text is a loose term for unformatted text or nontextual data represented as text (e.g. file contents) using printable characters [5094] -> /wiki/Graphic_character (for example letters, digits, symbols, spaces, tabs, line breaks) in a character encoding [5095] -> /wiki/Character_encoding . In principle, plain text can be in any encoding, but today usually implies UTF-8 [5096] -> /wiki/UTF-8 ."
+            "extractedText": "In computing [1091] -> /wiki/Computing , plain text is a loose term for unformatted text or nontextual data represented as text (e.g. file contents) using printable characters [1093] -> /wiki/Graphic_character (for example letters, digits, symbols, spaces, tabs, line breaks) in a character encoding [1094] -> /wiki/Character_encoding . In principle, plain text can be in any encoding, but today usually implies UTF-8 [1095] -> /wiki/UTF-8 ."
           },
           "_verifyReason": "Key phrase found in extracted text",
           "model": "claude-3-5-sonnet-20241022",
-          "runId": "67f2bcb8-d45a-4671-86c4-33bf3bc1fa14",
-          "startedAt": "2026-11-25T23:58:01.505Z"
+          "runId": "54bca26f-c52d-4ef8-9ed2-10135d872642",
+          "startedAt": "2026-11-26T02:22:04.547Z"
         },
         {
           "stack": "playwright",
@@ -838,25 +1086,31 @@
               "tool": "glazyr_navigate",
               "tokensIn": 18,
               "tokensOut": 13,
-              "durationMs": 301
+              "durationMs": 289,
+              "isError": true,
+              "head": "### Error\nTool \"glazyr_navigate\" not found"
             },
             {
               "seq": 2,
               "tool": "browser_navigate",
               "tokensIn": 16,
               "tokensOut": 83,
-              "durationMs": 556
+              "durationMs": 552,
+              "isError": false,
+              "head": "### Ran Playwright code\n```js\nawait page.goto('https://en.wikipedia.org/wiki/Plain_text');\n```\n### Page\n- Page URL: https://en.wikipedia.org/wiki/Plain_text\n- Page Title: Plain text - Wikipedia\n### Sn"
             },
             {
               "seq": 3,
               "tool": "browser_snapshot",
               "tokensIn": 3,
               "tokensOut": 13174,
-              "durationMs": 67
+              "durationMs": 73,
+              "isError": false,
+              "head": "### Page\n- Page URL: https://en.wikipedia.org/wiki/Plain_text\n- Page Title: Plain text - Wikipedia\n### Snapshot\n```yaml\n- generic [active] [ref=e1]:\n  - link \"Jump to content\" [ref=e2] [cursor=pointer"
             }
           ],
           "success": true,
-          "latencyMs": 4786,
+          "latencyMs": 4854,
           "scenarioId": "s4",
           "_scenarioContext": {
             "expectedText": "plain text is a loose term for unformatted text",
@@ -864,23 +1118,23 @@
           },
           "_verifyReason": "Key phrase found in extracted text",
           "model": "claude-3-5-sonnet-20241022",
-          "runId": "67f2bcb8-d45a-4671-86c4-33bf3bc1fa14",
-          "startedAt": "2026-11-25T23:58:01.505Z"
+          "runId": "54bca26f-c52d-4ef8-9ed2-10135d872642",
+          "startedAt": "2026-11-26T02:22:04.547Z"
         }
       ],
       "receipt": {
-        "runId": "67f2bcb8-d45a-4671-86c4-33bf3bc1fa14",
+        "runId": "54bca26f-c52d-4ef8-9ed2-10135d872642",
         "scenarioId": "s4",
         "model": "claude-3-5-sonnet-20241022",
-        "generatedAt": "2026-11-26T00:45:02.389Z",
+        "generatedAt": "2026-11-26T02:24:07.835Z",
         "winner": "glazyr",
         "stacks": [
           {
             "stack": "glazyr",
-            "tokensTotal": 5386,
-            "tokensPerCorrectTask": 5386,
-            "estimatedCostUSD": 0.021544,
-            "latencyMs": 560,
+            "tokensTotal": 5031,
+            "tokensPerCorrectTask": 5031,
+            "estimatedCostUSD": 0.020124,
+            "latencyMs": 1121,
             "success": true,
             "additionalTasks": null,
             "savingsSummary": null
@@ -890,20 +1144,20 @@
             "tokensTotal": 13307,
             "tokensPerCorrectTask": 13307,
             "estimatedCostUSD": 0.053228,
-            "latencyMs": 4786,
+            "latencyMs": 4854,
             "success": true,
             "additionalTasks": 1,
             "savingsSummary": "1 more task at the same budget"
           },
           {
             "stack": "cdp",
-            "tokensTotal": 250325,
-            "tokensPerCorrectTask": 250325,
-            "estimatedCostUSD": 1.0013,
-            "latencyMs": 2064,
+            "tokensTotal": 246123,
+            "tokensPerCorrectTask": 246123,
+            "estimatedCostUSD": 0.984492,
+            "latencyMs": 2087,
             "success": true,
-            "additionalTasks": 45,
-            "savingsSummary": "45 more tasks at the same budget"
+            "additionalTasks": 47,
+            "savingsSummary": "47 more tasks at the same budget"
           }
         ]
       }
