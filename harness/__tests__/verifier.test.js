@@ -133,26 +133,23 @@ describe('S3 correctness check', () => {
 // ── S4 ────────────────────────────────────────────────────────────────────────
 describe('S4 correctness check', () => {
   const baseResult = { scenarioId: 's4', stack: 'glazyr', success: false };
-  const expected   = 'The quick brown fox jumps over the lazy dog';
+  const keyPhrase  = 'plain text is a loose term for unformatted text';
 
-  test('passes at 100% overlap (exact match)', () => {
-    const ctx = { extractedText: expected, expectedText: expected };
+  test('passes when key phrase found in extracted text (exact)', () => {
+    const ctx = { extractedText: `In computing, ${keyPhrase} or nontextual data.`, expectedText: keyPhrase };
     expect(verify({ ...baseResult }, ctx).success).toBe(true);
   });
 
-  test('passes at ~97% overlap (a few chars different)', () => {
-    // Drop 1 char from the end — 42/43 chars = 97.7%
-    const ctx = { extractedText: expected.slice(0, -1), expectedText: expected };
+  test('passes when key phrase found (case-insensitive)', () => {
+    const ctx = { extractedText: `In computing, Plain Text Is A Loose Term For Unformatted Text.`, expectedText: keyPhrase };
     expect(verify({ ...baseResult }, ctx).success).toBe(true);
   });
 
-  test('fails below 95% overlap', () => {
-    // Keep only 90% of the string
-    const shortened = expected.slice(0, Math.floor(expected.length * 0.88));
-    const ctx = { extractedText: shortened, expectedText: expected };
+  test('fails when key phrase absent and overlap too low', () => {
+    const ctx = { extractedText: 'Something completely unrelated to the topic at hand.', expectedText: keyPhrase };
     const vr = verify({ ...baseResult }, ctx);
     expect(vr.success).toBe(false);
-    expect(vr.reason).toMatch(/< 95%/);
+    expect(vr.reason).toMatch(/Key phrase not found/);
   });
 
   test('fails when texts are missing', () => {

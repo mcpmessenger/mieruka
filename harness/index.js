@@ -69,9 +69,9 @@ async function loadScenario(scenarioId) {
 
 // ── Run one adapter ───────────────────────────────────────────────────────────
 
-async function runAdapter(stackName, scenarioId, scenarioMod, model) {
+async function runAdapter(stackName, scenarioId, scenarioMod, model, extraCtx = {}) {
   console.log(`  [${stackName}] starting...`);
-  const ctx = {};   // scenario populates this during the run
+  const ctx = { ...extraCtx };  // scenario populates this during the run
   let result;
 
   const runScenario = async (toolCtx) => scenarioMod.runScenario(toolCtx, ctx);
@@ -91,9 +91,32 @@ async function runAdapter(stackName, scenarioId, scenarioMod, model) {
   result._scenarioContext = ctx;
   result._verifyReason   = vr.reason;
   result.model           = model;
+  // runId is injected by the caller after this function returns — see main()
 
   console.log(`  [${stackName}] done — tokens:${result.tokensTotal} success:${result.success} latency:${result.latencyMs}ms — ${vr.reason}`);
   return result;
+}
+
+// ── S3 two-phase runner ───────────────────────────────────────────────────────
+
+/**
+ * S3 (Session Stitch) runs in two phases per adapter.
+ * Phase 1: fill the form and write s3-snapshot.json, then stop.
+ * Phase 2: load the snapshot, verify/resume state, complete the submission.
+ * The result returned covers phase 2 (tokens-to-resume); phase 1 tokens are
+ * stored in result._phase1Tokens for the receipt comparison.
+ */
+async function runAdapterS3(stackName, scenarioMod, model) {
+  console.log(`  [${stackName}] S3 phase 1 (fill + snapshot)...`);
+  const phase1Result = await runAdapter(stackName, 's3', scenarioMod, model, { s3Phase: 1 });
+  const phase1Tokens = phase1Result.tokensTotal;
+
+  console.log(`  [${stackName}] S3 phase 2 (resume + submit)...`);
+  const phase2Result = await runAdapter(stackName, 's3', scenarioMod, model, { s3Phase: 2 });
+  phase2Result._phase1Tokens      = phase1Tokens;
+  phase2Result._tokensToResume    = phase2Result.tokensTotal;
+  phase2Result._totalBothPhases   = phase1Tokens + phase2Result.tokensTotal;
+  return phase2Result;
 }
 
 // ── Write result file ─────────────────────────────────────────────────────────
@@ -175,21 +198,27 @@ async function main() {
   const scenarioMod = await loadScenario(scenarioId);
   const runId       = uuidv4();
 
+  // S3 uses a special two-phase runner
+  const adapterRunner = scenarioId === 's3'
+    ? (stack) => runAdapterS3(stack, scenarioMod, model)
+    : (stack) => runAdapter(stack, scenarioId, scenarioMod, model);
+
   // Run adapters sequentially (default) or in parallel
   let results;
   if (args.parallel) {
-    results = await Promise.all(
-      stacks.map(stack => runAdapter(stack, scenarioId, scenarioMod, model))
-    );
+    results = await Promise.all(stacks.map(adapterRunner));
   } else {
     results = [];
     for (const stack of stacks) {
-      results.push(await runAdapter(stack, scenarioId, scenarioMod, model));
+      results.push(await adapterRunner(stack));
     }
   }
 
-  // Write result files
-  const paths = results.map(r => writeResult(runId, r));
+  // Write result files — inject runId into each result before writing
+  const paths = results.map(r => {
+    r.runId = runId;
+    return writeResult(runId, r);
+  });
   console.log('\nResults written:');
   paths.forEach(p => console.log(' ', p));
 

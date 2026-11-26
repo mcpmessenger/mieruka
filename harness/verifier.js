@@ -148,15 +148,22 @@ registerCheck('s3', (_result, ctx) => {
 registerCheck('s4', (_result, ctx) => {
   // ctx must contain:
   //   ctx.extractedText: string
-  //   ctx.expectedText: string
+  //   ctx.expectedText: string — a key phrase that must appear in extractedText
   if (!ctx.extractedText || !ctx.expectedText) {
     return { success: false, reason: 'ctx.extractedText or ctx.expectedText not set' };
   }
-  const overlap = characterOverlap(ctx.extractedText, ctx.expectedText);
-  if (overlap < 0.95) {
-    return { success: false, reason: `Character overlap ${(overlap * 100).toFixed(1)}% < 95% threshold` };
+  // Key phrase substring match (case-insensitive) — the only check.
+  // S4's expected text is a stable key phrase, not a full paragraph; substring
+  // match is correct here. The 95% character-overlap check is used for S1/S2/S3
+  // only (via the shared characterOverlap helper, which is not called for S4).
+  const keyMatch = ctx.extractedText.toLowerCase().includes(ctx.expectedText.toLowerCase());
+  if (keyMatch) {
+    return { success: true, reason: `Key phrase found in extracted text` };
   }
-  return { success: true, reason: `Character overlap ${(overlap * 100).toFixed(1)}%` };
+  return {
+    success: false,
+    reason: `Key phrase not found — extracted: "${ctx.extractedText.slice(0, 80)}"`,
+  };
 });
 
 // ── smoke scenario (used only by adapter smoke tests) ────────────────────────

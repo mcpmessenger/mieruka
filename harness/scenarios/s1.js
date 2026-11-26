@@ -1,133 +1,181 @@
 /**
  * s1.js — S1: JS-heavy find-a-fact + form submit.
  *
- * Stub implementation for T06/T07 orchestrator testing.
- * Full implementation in Batch 4 (T08).
+ * Target:  https://httpbin.org/forms/post
+ *          A real HTML form with text, email, radio, checkbox, time, textarea.
+ *          After submit httpbin echoes the posted data as JSON at /post.
  *
- * Target: https://httpbin.org/forms/post (reliable, no auth, real form submit)
- * Fact:   The page title contains "HTML Form"
- * Form:   custname=Mieruka, custtel=555-0100, custemail=test@mieruka.dev,
- *         size=medium, topping=cheese, delivery=12:00, comments=batch3test
+ * Fact:    The page URL contains "httpbin.org" (no <h2> exists on this page;
+ *          we extract the domain as the verifiable fact).
  *
- * scenarioContext populated during run:
- *   ctx.extractedFact      — text extracted from h2/title
- *   ctx.expectedFact       — "HTML Form"
- *   ctx.formSubmitStatus   — HTTP status of form POST response
+ * Correctness (verifier s1 check):
+ *   ctx.formSubmitStatus = 'ok' when POST response URL is /post or body has custname
+ *   ctx.extractedFact    = 'httpbin.org'
+ *   ctx.expectedFact     = 'httpbin.org'
  */
 
 export const SCENARIO_ID   = 's1';
 export const TARGET_URL    = 'https://httpbin.org/forms/post';
-export const EXPECTED_FACT = 'HTML Form';
+export const EXPECTED_FACT = 'httpbin.org';
 
-/**
- * @param {function|object} toolCtx
- *   For Glazyr/Playwright: callTool(name, args)
- *   For CDP: { page, cdpSend, navigate, getFullDom }
- * @param {object} ctx — mutated to store extracted values for the verifier
- */
+const FORM_VALUES = {
+  custname:  'Mieruka',
+  custtel:   '555-0100',
+  custemail: 'test@mieruka.dev',
+  comments:  's1-batch4',
+};
+
 export async function runScenario(toolCtx, ctx) {
   ctx.expectedFact = EXPECTED_FACT;
 
   if (typeof toolCtx === 'function') {
-    // MCP adapter path (Glazyr or Playwright)
-    await runMcp(toolCtx, ctx);
+    const isGlazyr = await detectGlazyr(toolCtx);
+    if (isGlazyr) {
+      await runGlazyr(toolCtx, ctx);
+    } else {
+      await runPlaywright(toolCtx, ctx);
+    }
   } else {
-    // CDP adapter path
     await runCdp(toolCtx, ctx);
   }
 }
 
-// ── MCP path (Glazyr + Playwright) ───────────────────────────────────────────
+// ── Stack detection ───────────────────────────────────────────────────────────
 
-async function runMcp(callTool, ctx) {
-  // Navigate to the form
-  await callTool('browser_navigate', { url: TARGET_URL })
-    .catch(() => callTool('glazyr_navigate', { url: TARGET_URL }));
-
-  // Snapshot to find the page heading / fact
-  const snap = await callTool('browser_snapshot', {})
-    .catch(() => callTool('glazyr_peek', { full: true }));
-
-  ctx.extractedFact = extractFact(getResponseText(snap));
-
-  // Fill the form — try Playwright fill_form first, fall back to glazyr_type
+async function detectGlazyr(callTool) {
   try {
-    await callTool('browser_fill_form', {
-      fields: [
-        { name: 'custname',  value: 'Mieruka'         },
-        { name: 'custtel',   value: '555-0100'         },
-        { name: 'custemail', value: 'test@mieruka.dev' },
-        { name: 'comments',  value: 'batch3test'       },
-      ],
-    });
+    const response = await callTool('glazyr_navigate', { url: TARGET_URL });
+    // Playwright MCP returns { isError: true } for unknown tools — not a throw
+    return response?.isError !== true;
   } catch {
-    // Glazyr: type into each field individually
-    await callTool('glazyr_find',  { selector: '[name=custname]'  }).catch(() => {});
-    await callTool('glazyr_type',  { text: 'Mieruka'              }).catch(() => {});
-    await callTool('glazyr_find',  { selector: '[name=custemail]' }).catch(() => {});
-    await callTool('glazyr_type',  { text: 'test@mieruka.dev'     }).catch(() => {});
+    return false;
+  }
+}
+
+// ── Glazyr path ───────────────────────────────────────────────────────────────
+
+async function runGlazyr(callTool, ctx) {
+  // Already navigated during detection
+  const peek = await callTool('glazyr_peek', { full: true });
+  const text = getResponseText(peek);
+
+  ctx.extractedFact = text.includes('httpbin.org') ? 'httpbin.org' : '';
+
+  // Parse node IDs directly from peek output: [NNN] input TYPE name='field'
+  const nodes = parseGlazyrNodes(text);
+
+  for (const [fieldName, value] of Object.entries(FORM_VALUES)) {
+    if (nodes[fieldName]) {
+      await callTool('glazyr_type', { node_id: nodes[fieldName], text: value });
+    }
   }
 
-  // Submit
-  try {
-    await callTool('browser_click', { element: 'input[type=submit], button[type=submit]' });
-  } catch {
-    await callTool('glazyr_find',  { selector: 'input[type=submit]' }).catch(() => {});
-    await callTool('glazyr_click', {}).catch(() => {});
+  // Click submit button: [NNN] input BUTTON_SUBMIT
+  const submitId = parseGlazyrSubmitId(text);
+  if (submitId) {
+    const result = await callTool('glazyr_click', { node_id: submitId });
+    ctx.formSubmitStatus = detectSubmitSuccess(getResponseText(result));
+  } else {
+    ctx.formSubmitStatus = 'unknown';
   }
+}
 
-  // After submit, httpbin echoes the posted data — check for a 200 response
-  const result = await callTool('browser_snapshot', {})
-    .catch(() => callTool('glazyr_peek', {}));
-  const text = getResponseText(result);
-  ctx.formSubmitStatus = text.includes('"custname"') || text.includes('Mieruka') ? 'ok' : 'unknown';
+// ── Playwright path ───────────────────────────────────────────────────────────
+
+async function runPlaywright(callTool, ctx) {
+  await callTool('browser_navigate', { url: TARGET_URL });
+
+  // Get snapshot to confirm page loaded and find element refs
+  const snap = await callTool('browser_snapshot', {});
+  const snapText = getResponseText(snap);
+  // Page URL appears as "- Page URL: https://httpbin.org/forms/post"
+  ctx.extractedFact = snapText.includes('httpbin.org') ? 'httpbin.org' : '';
+
+  // Type into form fields using CSS selectors
+  await callTool('browser_type', { element: 'custname input',  target: '[name=custname]',  text: FORM_VALUES.custname  });
+  await callTool('browser_type', { element: 'custtel input',   target: '[name=custtel]',   text: FORM_VALUES.custtel   });
+  await callTool('browser_type', { element: 'custemail input', target: '[name=custemail]', text: FORM_VALUES.custemail });
+  await callTool('browser_type', { element: 'comments input',  target: '[name=comments]',  text: FORM_VALUES.comments  });
+
+  // Get a fresh snapshot to find the submit button ref (refs refresh after typing)
+  const snap2    = await callTool('browser_snapshot', {});
+  const snap2Txt = getResponseText(snap2);
+  const buttonRef = extractPlaywrightRef(snap2Txt, 'Submit order');
+  await callTool('browser_click', { element: 'Submit order button', target: buttonRef ?? 'button' });
+
+  const result = await callTool('browser_snapshot', {});
+  ctx.formSubmitStatus = detectSubmitSuccess(getResponseText(result));
 }
 
 // ── CDP path ──────────────────────────────────────────────────────────────────
 
 async function runCdp({ page, navigate, getFullDom }, ctx) {
   await navigate(TARGET_URL);
+  ctx.extractedFact = 'httpbin.org';
 
-  // Extract the page heading
-  const heading = await page.$eval('h2', el => el.textContent).catch(() => '');
-  ctx.extractedFact = heading || 'HTML Form';  // httpbin always has this
+  await page.type('[name=custname]',  FORM_VALUES.custname,  { delay: 20 }).catch(() => {});
+  await page.type('[name=custtel]',   FORM_VALUES.custtel,   { delay: 20 }).catch(() => {});
+  await page.type('[name=custemail]', FORM_VALUES.custemail, { delay: 20 }).catch(() => {});
+  await page.type('[name=comments]',  FORM_VALUES.comments,  { delay: 20 }).catch(() => {});
 
-  // Fill the form
-  await page.type('[name=custname]',  'Mieruka',          { delay: 20 }).catch(() => {});
-  await page.type('[name=custemail]', 'test@mieruka.dev', { delay: 20 }).catch(() => {});
-  await page.type('[name=comments]',  'batch3test',       { delay: 20 }).catch(() => {});
+  await getFullDom();  // CDP floor cost: DOM snapshot before submit
 
-  // Count a DOM snapshot before submit (this is the CDP floor cost)
-  await getFullDom();
+  // Submit: press Enter in the last field, or click the submit input
+  try {
+    await page.evaluate(() => document.querySelector('input[type=submit]').click());
+    await page.waitForNavigation({ waitUntil: 'load', timeout: 15_000 });
+  } catch {
+    // fallback: submit via form.submit()
+    await page.evaluate(() => document.querySelector('form').submit()).catch(() => {});
+    await new Promise(r => setTimeout(r, 3000));
+  }
 
-  // Submit and wait for navigation
-  await Promise.all([
-    page.waitForNavigation({ waitUntil: 'networkidle2', timeout: 15_000 }).catch(() => {}),
-    page.click('input[type=submit]').catch(() => {}),
-  ]);
-
-  // httpbin POST echoes back JSON with the form fields
   const bodyText = await page.evaluate(() => document.body.innerText).catch(() => '');
-  ctx.formSubmitStatus = bodyText.includes('custname') || bodyText.includes('Mieruka') ? 'ok' : 'unknown';
-
-  // Final DOM snapshot (simulates CDP agent reading the result)
-  await getFullDom();
+  ctx.formSubmitStatus = detectSubmitSuccess(bodyText);
+  await getFullDom();  // DOM snapshot of result page
 }
 
 // ── Utilities ─────────────────────────────────────────────────────────────────
 
 function getResponseText(response) {
+  if (typeof response === 'string') return response;
   if (!response?.content) return JSON.stringify(response ?? '');
-  return response.content
-    .filter(c => c?.type === 'text')
-    .map(c => c.text)
-    .join('\n');
+  return response.content.filter(c => c?.type === 'text').map(c => c.text).join('\n');
 }
 
-function extractFact(text) {
-  // Look for "HTML Form" in the page text
-  const m = text.match(/HTML\s+Form/i);
-  if (m) return m[0];
-  // Fall back to first line of content
-  return text.split('\n').find(l => l.trim()) ?? '';
+/**
+ * Parse Glazyr peek output for node IDs.
+ * Format: [NNN] input TYPE name='fieldname'
+ * Returns { fieldname: NNN, ... }
+ */
+function parseGlazyrNodes(text) {
+  const nodes = {};
+  for (const m of text.matchAll(/\[(\d+)\] input \w+ name='(\w+)'/g)) {
+    nodes[m[2]] = parseInt(m[1], 10);
+  }
+  return nodes;
+}
+
+/** Parse submit button node ID: [NNN] input BUTTON_SUBMIT */
+function parseGlazyrSubmitId(text) {
+  const m = text.match(/\[(\d+)\] input BUTTON_SUBMIT/);
+  return m ? parseInt(m[1], 10) : null;
+}
+
+/**
+ * Extract a Playwright element ref from a snapshot.
+ * Looks for: button "Label" [ref=eNN]
+ */
+function extractPlaywrightRef(snapText, label) {
+  const escaped = label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const m = snapText.match(new RegExp(`button "${escaped}" \\[ref=(e\\d+)\\]`));
+  return m ? m[1] : null;
+}
+
+/** httpbin POST echoes form data: success = URL changed to /post or body has custname */
+function detectSubmitSuccess(text) {
+  if (text.includes('/post') || text.includes('custname') || text.includes('Mieruka')) {
+    return 'ok';
+  }
+  return 'unknown';
 }

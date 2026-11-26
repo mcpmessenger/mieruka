@@ -16,8 +16,10 @@
 /**
  * Full result for one adapter completing one scenario.
  * `success` is written by verifier.js after the run; it defaults to false.
+ * `runId` is injected by the orchestrator before writing to disk.
  *
  * @typedef {Object} AdapterResult
+ * @property {string}    runId            - uuid shared by all three stacks in one run
  * @property {StackName} stack
  * @property {number}    tokensIn
  * @property {number}    tokensOut
