@@ -93,6 +93,6 @@ Glazyr is consumed as-is; no new Glazyr features are introduced by this project.
 | Criterion | REQ |
 |-----------|-----|
 | Full 3-minute demo reproducible from clean checkout | REQ-01, REQ-05 |
-| Benchmark reproduces published ordering (Glazyr 8,775 vs. raw CDP 114,737 on three-task comparison) within stated tolerance | REQ-02, REQ-03 |
+| Benchmark reproduces the published ordering on a fresh three-scenario run (S1 + S2 + S3, summed tokens per stack): Glazyr fewest, raw CDP most. Ordering only; absolute totals are not compared with the published figures | REQ-02, REQ-03 |
 | Repo passes Kiroween submission checklist (public GitHub, OSI license, `/.kiro` at root, demo video, write-up) | REQ-07, REQ-09 |
 | Kiro usage is real build infrastructure (spec, hooks, steering, MCP, agents, Crew), not staged screenshots | REQ-07, REQ-08 |

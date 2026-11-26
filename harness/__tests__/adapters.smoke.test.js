@@ -18,8 +18,18 @@ import { runGlazyr }     from '../adapters/glazyr.js';
 import { runPlaywright } from '../adapters/playwright.js';
 import { runCdp }        from '../adapters/cdp.js';
 import { freeEncoder }   from '../counter.js';
+import { tryAcquireLock, releaseLock, LOCK_FILE } from '../lock.js';
 
-afterAll(() => { freeEncoder(); });
+// The live smoke tests drive the shared Glazyr browser, so they take the same
+// machine-wide lock as benchmark runs. If a run holds it, they are skipped
+// (never run alongside it) and the reason is printed.
+const lock = tryAcquireLock();
+const liveTest = lock.acquired ? test : test.skip;
+if (!lock.acquired) {
+  console.warn(`Live adapter smoke tests SKIPPED: a benchmark run holds the lock (pid ${lock.holder}, ${LOCK_FILE}).`);
+}
+
+afterAll(() => { freeEncoder(); releaseLock(); });
 
 /** Minimal scenario: navigate to example.com and take a snapshot. */
 const SMOKE_URL = 'https://example.com';
@@ -42,7 +52,7 @@ function assertAdapterResult(result, expectedStack) {
 
 // ── T03: Glazyr ──────────────────────────────────────────────────────────────
 
-test('T03: Glazyr adapter connects and returns valid AdapterResult with non-zero tokens', async () => {
+liveTest('T03: Glazyr adapter connects and returns valid AdapterResult with non-zero tokens', async () => {
   const result = await runGlazyr({
     scenarioId: 'smoke',
     async runScenario(callTool) {
@@ -59,7 +69,7 @@ test('T03: Glazyr adapter connects and returns valid AdapterResult with non-zero
 
 // ── T04: Playwright MCP ───────────────────────────────────────────────────────
 
-test('T04: Playwright adapter connects and returns valid AdapterResult with non-zero tokens', async () => {
+liveTest('T04: Playwright adapter connects and returns valid AdapterResult with non-zero tokens', async () => {
   const result = await runPlaywright({
     scenarioId: 'smoke',
     async runScenario(callTool) {
@@ -76,7 +86,7 @@ test('T04: Playwright adapter connects and returns valid AdapterResult with non-
 
 // ── T05: Raw CDP ──────────────────────────────────────────────────────────────
 
-test('T05: CDP adapter launches Chromium and returns valid AdapterResult with non-zero tokens', async () => {
+liveTest('T05: CDP adapter launches Chromium and returns valid AdapterResult with non-zero tokens', async () => {
   const result = await runCdp({
     scenarioId: 'smoke',
     async runScenario({ navigate, getFullDom }) {

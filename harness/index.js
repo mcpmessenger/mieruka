@@ -20,7 +20,7 @@
  * Output files: harness/results/<runId>-<stack>.json
  */
 
-import { readFileSync, writeFileSync, mkdirSync, existsSync, unlinkSync } from 'fs';
+import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { v4 as uuidv4 } from 'uuid';
@@ -31,6 +31,7 @@ import { runCdp }        from './adapters/cdp.js';
 import { verify }        from './verifier.js';
 import { freeEncoder }   from './counter.js';
 import { checkRegression } from './regression.js';
+import { tryAcquireLock, LOCK_FILE } from './lock.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const RESULTS_DIR  = path.join(__dirname, 'results');
@@ -181,31 +182,15 @@ function updateBaseline(scenarioId, results) {
 }
 
 // ── Single-run lock ───────────────────────────────────────────────────────────
-// Glazyr runs one shared browser, so two harness runs at once (two dashboard
-// tabs, or the regression hook firing during a run) would drive the same page
-// and corrupt each other's measurements. Only one run may hold this lock.
-
-const LOCK_FILE = path.join(RESULTS_DIR, '.run.lock');
+// Machine-wide (see lock.js): all runs share one Glazyr browser.
 
 function acquireLock() {
-  mkdirSync(RESULTS_DIR, { recursive: true });
-  try {
-    writeFileSync(LOCK_FILE, String(process.pid), { flag: 'wx' });
-  } catch {
-    const holder = Number(readFileSync(LOCK_FILE, 'utf8'));
-    let alive = false;
-    try { process.kill(holder, 0); alive = true; } catch { /* holder is gone */ }
-    if (alive && holder !== process.pid) {
-      console.error(`Another benchmark run is in progress (pid ${holder}). Runs share one Glazyr browser, so they must not overlap.`);
-      process.exit(1);
-    }
-    writeFileSync(LOCK_FILE, String(process.pid));   // stale lock: take it over
+  const r = tryAcquireLock();
+  if (!r.acquired) {
+    console.error(`Another benchmark run is in progress (pid ${r.holder}, lock ${LOCK_FILE}). Runs share one Glazyr browser, so they must not overlap.`);
+    process.exit(1);
   }
-  process.on('exit', () => {
-    try { if (readFileSync(LOCK_FILE, 'utf8') === String(process.pid)) unlinkSync(LOCK_FILE); } catch { /* already gone */ }
-  });
 }
-
 // ── Main ──────────────────────────────────────────────────────────────────────
 
 async function main() {

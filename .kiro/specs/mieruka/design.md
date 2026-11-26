@@ -175,7 +175,7 @@ Runs accumulate; the dashboard shows the latest run per scenario and a history l
 **Baseline:** stored in `harness/baselines.json`, committed to the repo. Updated explicitly by running `node harness/index.js --update-baseline`.  
 **Fail condition:** hook exits non-zero if the threshold is exceeded for any adapter; Kiro treats a non-zero hook exit as a build failure (REQ-08).
 
-The 10 % tolerance absorbs minor non-determinism in MCP response sizes and network round-trips without masking genuine regressions from adapter changes. The baseline is locked to the three-task run that produced the published numbers (Glazyr 8,775 / raw CDP 114,737).
+The 10 % tolerance absorbs minor non-determinism in MCP response sizes and network round-trips without masking genuine regressions from adapter changes. The baselines are S1 values measured from a live run of this harness. They are not the published three-task figures. Against those, the acceptance check is ordering only: on a fresh three-scenario run, Glazyr uses the fewest tokens and raw CDP the most.
 
 ---
 

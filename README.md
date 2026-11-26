@@ -53,6 +53,16 @@ Regression check (also run by the Kiro hook in `.kiro/hooks/regression-benchmark
 node harness/index.js --scenario s1 --regression-check   # exits 1 if any stack is >10% above harness/baselines.json
 ```
 
+## Soak loop (diagnostics)
+
+`harness/diagnostics/soak.mjs` runs S1 and S2 repeatedly to catch the intermittent Glazyr failure. Every run is logged with the response start of each action, `isError`, `glazyr_status` and the browser's page targets. Start it detached; it keeps running after the terminal and Kiro are closed:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File harness\diagnostics\start-soak.ps1 -Checkout <clean clone> -Runs 300
+```
+
+All benchmark runs share one machine-wide lock, so the soak never overlaps another run. **Before filming, pause it.** Create `%LOCALAPPDATA%\mieruka-soak\PAUSE` and wait for `current-status.txt` to say `paused`; delete the file afterwards. Create `STOP` in the same folder to end it. Logs go to `%LOCALAPPDATA%\mieruka-soak\<session>\`.
+
 ## Continuous integration
 
 `.github/workflows/regression.yml` runs on every push and pull request: `npm ci`, the browser installs, `npm test`, and the S1 regression check. The build fails if a test fails, if any stack fails S1's correctness check, or if any stack's S1 tokens are more than 10% above `harness/baselines.json`.
