@@ -1,0 +1,16 @@
+{
+  "name": "regression-benchmark",
+  "description": "Run the S1 regression check whenever a browser-adapter file changes. Exits non-zero (failing the build) if any adapter's tokensTotal exceeds its baseline by more than 10%.",
+  "trigger": {
+    "event": "fileSave",
+    "pattern": "harness/adapters/**"
+  },
+  "command": "node harness/index.js --scenario s1 --regression-check",
+  "timeout": 300,
+  "notes": [
+    "Baselines are stored in harness/baselines.json and committed to the repo.",
+    "Update baselines after intentional adapter changes: node harness/index.js --scenario s1 --update-baseline",
+    "Tolerance: ±10% on tokensTotal per adapter (all three: glazyr, playwright, cdp).",
+    "Current S1 baselines (measured 2026-11-25): glazyr=947, playwright=1974, cdp=9226"
+  ]
+}
