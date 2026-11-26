@@ -22,6 +22,7 @@
  *   ctx.formSubmitStatus   — 'ok' when POST URL is /post or body has custname
  */
 
+import { detectSubmitSuccess } from './httpbin.js';
 import { readFileSync, writeFileSync, existsSync } from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -56,10 +57,18 @@ export async function runScenario(toolCtx, ctx) {
 
 // ── Stack detection ───────────────────────────────────────────────────────────
 
+// Text of the first full peek after the restart. Glazyr sends full page state
+// once and deltas afterwards, so phase 2 must read the resumed state from this
+// response rather than from a second peek.
+let resumePeekText = '';
+
 async function detectGlazyr(callTool, phase) {
   if (phase === 2) {
     try {
-      const r = await callTool('glazyr_peek', {});
+      // force:true — Glazyr remembers the last read across client restarts and
+      // would otherwise answer with an "unchanged" stub instead of the state.
+      const r = await callTool('glazyr_peek', { force: true });
+      resumePeekText = getResponseText(r);
       return r?.isError !== true;
     } catch { return false; }
   }
@@ -90,12 +99,13 @@ async function glazyrPhase2(callTool, ctx) {
   const snap = loadSnapshotFile();
   ctx.preKillSnapshot = snap.fields;
 
-  // Re-attach: Glazyr's browser survived — peek to verify state
-  const peek  = await callTool('glazyr_peek', { full: true });
-  const text  = getResponseText(peek);
+  // Re-attach: Glazyr's browser survived. Read state from the first full peek
+  // after the restart (taken during stack detection; see resumePeekText).
+  const text  = resumePeekText;
   const nodes = parseGlazyrNodes(text);
 
-  // Glazyr annotates typed values: look for value='Mieruka' pattern
+  // Glazyr annotates typed values in the peek line: val='Mieruka'
+  ctx.resumeMode = 'reattached';   // no re-navigation, no re-typing: state read from the surviving browser
   ctx.postResumeSnapshot = extractAnnotatedValues(text, Object.keys(snap.fields));
 
   // Update comments and submit
@@ -135,9 +145,17 @@ async function playwrightPhase2(callTool, ctx) {
   await callTool('browser_navigate', { url: snap.url });
   await callTool('browser_type', { element: 'custname',  target: '[name=custname]',  text: snap.fields.custname  });
   await callTool('browser_type', { element: 'custemail', target: '[name=custemail]', text: snap.fields.custemail });
-  await callTool('browser_type', { element: 'comments',  target: '[name=comments]',  text: RESUME_COMMENT        });
+  await callTool('browser_type', { element: 'comments',  target: '[name=comments]',  text: snap.fields.comments  });
 
-  ctx.postResumeSnapshot = { ...snap.fields };  // re-filled from snapshot = matches
+  // Read the restored values back from the live page before continuing the task
+  ctx.resumeMode = 'cold-restart';
+  const readBack = await callTool('browser_evaluate', {
+    function: `() => JSON.stringify(Object.fromEntries(${JSON.stringify(Object.keys(snap.fields))}.map(n => [n, document.querySelector('[name=' + n + ']')?.value ?? null])))`,
+  });
+  ctx.postResumeSnapshot = parseEvaluateJson(getResponseText(readBack));
+
+  // Continue the task: update the comment (fill replaces the value), then submit
+  await callTool('browser_type', { element: 'comments', target: '[name=comments]', text: RESUME_COMMENT });
 
   const snap2      = await callTool('browser_snapshot', {});
   const snap2Text  = getResponseText(snap2);
@@ -169,10 +187,18 @@ async function cdpPhase2({ page, navigate, getFullDom }, ctx) {
   await navigate(snap.url);
   await page.type('[name=custname]',  snap.fields.custname,  { delay: 20 }).catch(() => {});
   await page.type('[name=custemail]', snap.fields.custemail, { delay: 20 }).catch(() => {});
-  await page.type('[name=comments]',  RESUME_COMMENT,        { delay: 20 }).catch(() => {});
+  await page.type('[name=comments]',  snap.fields.comments,  { delay: 20 }).catch(() => {});
   await getFullDom();
 
-  ctx.postResumeSnapshot = { ...snap.fields };
+  // Read the restored values back from the live page before continuing the task
+  ctx.resumeMode = 'cold-restart';
+  ctx.postResumeSnapshot = await page.evaluate(names =>
+    Object.fromEntries(names.map(n => [n, document.querySelector(`[name=${n}]`)?.value ?? null])),
+    Object.keys(snap.fields),
+  ).catch(() => ({}));
+
+  // Continue the task: replace the comment, then submit
+  await page.evaluate(v => { document.querySelector('[name=comments]').value = v; }, RESUME_COMMENT).catch(() => {});
 
   try {
     await page.evaluate(() => document.querySelector('input[type=submit]').click());
@@ -236,13 +262,27 @@ function extractAnnotatedValues(text, fieldNames) {
   const result = {};
   for (const name of fieldNames) {
     // Match: name='custname'...value='Mieruka'  or  → value='...'
-    const m = text.match(new RegExp(`name='${name}'[^\\n]*\\n.*?(?:value|→)\\s*=?\\s*['"]([^'"]+)['"]`, 's'));
-    result[name] = m ? m[1] : PHASE1_VALUES[name];
+    // Glazyr peek line: [110] input INPUT_TEXT name='custname' val='Mieruka' label=...
+    // No fallback: a value that was not read back must fail the check.
+    const m = text.match(new RegExp(`name='${name}'[^\\n]*?\\bval='([^']*)'`));
+    result[name] = m ? m[1] : null;
   }
   return result;
 }
 
-function detectSubmitSuccess(text) {
-  return (text.includes('/post') || text.includes('custname') || text.includes('Mieruka'))
-    ? 'ok' : 'unknown';
+/**
+ * Parse Playwright MCP browser_evaluate output. The value follows a "### Result"
+ * heading and is JSON-encoded (our function returns a JSON string, so it may be
+ * encoded twice). Returns {} if nothing parseable is found, which fails the check.
+ */
+function parseEvaluateJson(text) {
+  const m = text.match(/### Result\s*\n([^\n]+)/);
+  if (!m) return {};
+  try {
+    let v = JSON.parse(m[1]);
+    if (typeof v === 'string') v = JSON.parse(v);
+    return v && typeof v === 'object' ? v : {};
+  } catch { return {}; }
 }
+
+

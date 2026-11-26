@@ -59,35 +59,30 @@ async function detectGlazyr(callTool) {
   }
 }
 
+// Citations are the URLs each stack reports it landed on (not the URLs we asked
+// for), and the fact is read from the stack's own output with no default.
+
 // ── Glazyr path ───────────────────────────────────────────────────────────────
 
 async function runGlazyr(callTool, ctx) {
   // Page 1: Ada Lovelace — already navigated during detection
-  ctx.citationUrls.push(PAGES[0]);
-  const page1 = await callTool('glazyr_peek', { full: true });
-  ctx.extractedFact = extractYear(getResponseText(page1), '1815');
+  const page1 = getResponseText(await callTool('glazyr_peek', { full: true }));
+  recordCitation(ctx, page1);
+  ctx.extractedFact = extractBirthYear(page1);
 
-  // Page 2: Charles Babbage
-  await callTool('glazyr_navigate', { url: PAGES[1] });
-  ctx.citationUrls.push(PAGES[1]);
-  await callTool('glazyr_peek', {});  // read the page (counts tokens)
-
-  // Page 3: Analytical engine
-  await callTool('glazyr_navigate', { url: PAGES[2] });
-  ctx.citationUrls.push(PAGES[2]);
-  await callTool('glazyr_peek', {});
+  for (const url of PAGES.slice(1)) {
+    recordCitation(ctx, getResponseText(await callTool('glazyr_navigate', { url })));
+    await callTool('glazyr_peek', {});   // read the page (counts tokens)
+  }
 }
 
 // ── Playwright path ───────────────────────────────────────────────────────────
 
 async function runPlaywright(callTool, ctx) {
   for (const url of PAGES) {
-    await callTool('browser_navigate', { url });
-    ctx.citationUrls.push(url);
+    recordCitation(ctx, getResponseText(await callTool('browser_navigate', { url })));
     const snap = await callTool('browser_snapshot', {});
-    if (url.includes('Ada_Lovelace')) {
-      ctx.extractedFact = extractYear(getResponseText(snap), '1815');
-    }
+    if (url.includes('Ada_Lovelace')) ctx.extractedFact = extractBirthYear(getResponseText(snap));
   }
 }
 
@@ -96,15 +91,12 @@ async function runPlaywright(callTool, ctx) {
 async function runCdp({ page, navigate, getFullDom }, ctx) {
   for (const url of PAGES) {
     await navigate(url);
-    ctx.citationUrls.push(url);
+    ctx.citationUrls.push(page.url());
     const bodyText = await page.evaluate(() => document.body.innerText).catch(() => '');
-    if (url.includes('Ada_Lovelace')) {
-      ctx.extractedFact = extractYear(bodyText, '1815');
-    }
+    if (url.includes('Ada_Lovelace')) ctx.extractedFact = extractBirthYear(bodyText);
     await getFullDom();  // CDP floor cost: re-read DOM each step
   }
 }
-
 // ── Utilities ─────────────────────────────────────────────────────────────────
 
 function getResponseText(response) {
@@ -113,9 +105,18 @@ function getResponseText(response) {
   return response.content.filter(c => c?.type === 'text').map(c => c.text).join('\n');
 }
 
-/** Extract a year from text; fall back to the provided default if not found. */
-function extractYear(text, fallback) {
-  // Look for the birth year pattern on Ada's page: "10 December 1815"
-  const m = text.match(/\b(1815)\b/);
-  return m ? m[1] : fallback;
+/** URL the stack reports for the current page (Glazyr "# url:", Playwright "Page URL:"). */
+function recordCitation(ctx, text) {
+  const m = text.match(/# url: (\S+)/) || text.match(/Page URL: (\S+)/);
+  if (m) ctx.citationUrls.push(m[1]);
+}
+
+/**
+ * Ada Lovelace's birth year as written in the article lead ("10 December 1815").
+ * Generic year capture with no default: if the stack's output lacks it, the
+ * check fails.
+ */
+export function extractBirthYear(text) {
+  const m = String(text).match(/\b10 December (\d{4})\b/);
+  return m ? m[1] : null;
 }

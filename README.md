@@ -14,6 +14,45 @@ Token savings is the product, not a footnote. The same task runs through differe
 
 See `docs/kiroween-mieruka-concept-2026-11-24.md` for the full concept brief and `docs/mieruka-requirements-draft-2026-11-24.md` for the requirements draft that seeds the Kiro spec.
 
+## Quick start (Windows + WSL)
+
+Prerequisites:
+
+- Node.js 20 or newer.
+- WSL with a distro named `glazyr-internal` that has `@glazyr/mcp@0.3.3` installed at `/root/glazyr-mcp` (Glazyr runs on Linux/WSL only). This matches `.kiro/settings/mcp.json`.
+- Internet access. The scenarios use `httpbin.org` and `en.wikipedia.org`.
+
+```powershell
+git clone <this repo> mieruka
+cd mieruka
+npm ci
+npx --yes @playwright/mcp@latest install-browser chrome-for-testing   # browser for the Playwright MCP adapter
+npx --yes playwright install chromium                                 # Chromium for the raw CDP adapter
+npm test                                                              # unit tests + live adapter smoke tests
+```
+
+Run a benchmark (all three stacks, same task and model):
+
+```powershell
+node harness/index.js --scenario s1        # s1 | s2 | s3 | s4
+node harness/reporter.js --run-id <RUN_ID printed by the run>
+```
+
+Add new runs to the dashboard and start it:
+
+```powershell
+npm run seed    # merges every complete run in harness/results/ into app/state/runs.json (passes and failures)
+npm start       # http://localhost:3000  (Run / Receipt / Trace / History / About)
+```
+
+Runs started from the dashboard's Run page, or from the Trace page's rerun button, are recorded automatically.
+
+Regression check (also run by the Kiro hook in `.kiro/hooks/regression-benchmark.json` when a file under `harness/adapters/` is saved):
+
+```powershell
+node harness/index.js --scenario s1 --regression-check   # exits 1 if any stack is >10% above harness/baselines.json
+```
+
 ## Dependencies
 
 | Package | Version | License | Role |

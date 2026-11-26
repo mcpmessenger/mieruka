@@ -23,27 +23,31 @@
 import puppeteer from 'puppeteer-core';
 import path from 'path';
 import os from 'os';
-import { existsSync } from 'fs';
+import { existsSync, readdirSync } from 'fs';
 import { createCounter } from '../counter.js';
 
 function resolveChromiumPath() {
   if (process.env.CDP_CHROME_PATH) return process.env.CDP_CHROME_PATH;
 
-  const base = path.join(os.homedir(), 'AppData', 'Local', 'ms-playwright');
+  const base = process.env.PLAYWRIGHT_BROWSERS_PATH
+    ?? path.join(os.homedir(), 'AppData', 'Local', 'ms-playwright');
 
-  const candidates = [
-    path.join(base, 'chromium-1228', 'chrome-win64', 'chrome.exe'),
-    path.join(base, 'chromium-1208', 'chrome-win64', 'chrome.exe'),
-    path.join(base, 'chromium-1200', 'chrome-win64', 'chrome.exe'),
-  ];
+  // Any installed Playwright Chromium build, newest first (build numbers vary by machine).
+  const builds = existsSync(base)
+    ? readdirSync(base)
+        .map(d => d.match(/^chromium-(\d+)$/))
+        .filter(Boolean)
+        .sort((a, b) => Number(b[1]) - Number(a[1]))
+        .map(m => path.join(base, m[0], 'chrome-win64', 'chrome.exe'))
+    : [];
 
-  for (const p of candidates) {
+  for (const p of builds) {
     if (existsSync(p)) return p;
   }
 
   throw new Error(
-    'No Chromium executable found in the ms-playwright cache. ' +
-    'Set CDP_CHROME_PATH env var to the chrome.exe path.',
+    `No Chromium executable found under ${base}. ` +
+    'Run "npx playwright install chromium" or set CDP_CHROME_PATH to a chrome.exe path.',
   );
 }
 

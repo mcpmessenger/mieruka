@@ -14,6 +14,7 @@
  *   ctx.expectedFact     = 'httpbin.org'
  */
 
+import { detectSubmitSuccess } from './httpbin.js';
 export const SCENARIO_ID   = 's1';
 export const TARGET_URL    = 'https://httpbin.org/forms/post';
 export const EXPECTED_FACT = 'httpbin.org';
@@ -111,7 +112,7 @@ async function runPlaywright(callTool, ctx) {
 
 async function runCdp({ page, navigate, getFullDom }, ctx) {
   await navigate(TARGET_URL);
-  ctx.extractedFact = 'httpbin.org';
+  ctx.extractedFact = new URL(page.url()).host;   // read from the page, not assumed
 
   await page.type('[name=custname]',  FORM_VALUES.custname,  { delay: 20 }).catch(() => {});
   await page.type('[name=custtel]',   FORM_VALUES.custtel,   { delay: 20 }).catch(() => {});
@@ -172,10 +173,4 @@ function extractPlaywrightRef(snapText, label) {
   return m ? m[1] : null;
 }
 
-/** httpbin POST echoes form data: success = URL changed to /post or body has custname */
-function detectSubmitSuccess(text) {
-  if (text.includes('/post') || text.includes('custname') || text.includes('Mieruka')) {
-    return 'ok';
-  }
-  return 'unknown';
-}
+

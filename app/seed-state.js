@@ -1,35 +1,43 @@
 /**
- * app/seed-state.js — populate app/state/runs.json from real harness results.
+ * app/seed-state.js — build app/state/runs.json from real harness results.
  *
- * Run once (or after a new benchmark run) to refresh the dashboard state:
- *   node app/seed-state.js
+ *   node app/seed-state.js [--results-dir <dir>] [--since <ISO>] [--out <file>]
  *
- * Picks the most recent all-pass (success=true on all 3 stacks) run per
- * scenario and builds a full run record including the receipt.
+ * Honesty rules (product steering: never cherry-pick a run):
+ *   - MERGE, never overwrite: runs already in the state file are kept.
+ *   - Every complete run (all three stacks present) is included, whether it
+ *     passed or failed. Failures are not filtered out and old runs are not
+ *     dropped in favour of "latest per scenario".
+ *   - The only filter is the explicit, user-supplied --since cutoff, which
+ *     exists so a published fixture can exclude runs made with scenario code
+ *     that has since been fixed. Use it deliberately and state the cutoff.
+ *   - Incomplete runs (fewer than three stacks) cannot form a receipt and are
+ *     reported, not silently dropped.
  */
 
-import { readFileSync, writeFileSync, readdirSync, statSync } from 'fs';
+import { readFileSync, writeFileSync, readdirSync, statSync, existsSync } from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { computeReceipt, loadConfig } from '../harness/reporter.js';
 
-const __dirname    = path.dirname(fileURLToPath(import.meta.url));
-const RESULTS_DIR  = path.join(__dirname, '..', 'harness', 'results');
-const STATE_FILE   = path.join(__dirname, 'state', 'runs.json');
-const CONFIG_FILE  = path.join(__dirname, '..', 'harness', 'config.json');
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
-const config = loadConfig(CONFIG_FILE);
+function arg(name, fallback) {
+  const i = process.argv.indexOf(name);
+  return i !== -1 && process.argv[i + 1] ? process.argv[i + 1] : fallback;
+}
 
-// ── Load all result files ─────────────────────────────────────────────────────
+const RESULTS_DIR = path.resolve(arg('--results-dir', path.join(__dirname, '..', 'harness', 'results')));
+const STATE_FILE  = path.resolve(arg('--out', path.join(__dirname, 'state', 'runs.json')));
+const SINCE       = arg('--since', null);
+const config      = loadConfig(path.join(__dirname, '..', 'harness', 'config.json'));
 
-const files = readdirSync(RESULTS_DIR).filter(
-  f => f.endsWith('.json') && !f.endsWith('-receipt.json') && f !== '.gitkeep',
-);
-
+// ── Load result files grouped by runId ────────────────────────────────────────
 const byRunId = new Map();
-for (const file of files) {
+for (const file of readdirSync(RESULTS_DIR)) {
+  if (!file.endsWith('.json') || file.endsWith('-receipt.json') || file === 's3-snapshot.json') continue;
+  const full = path.join(RESULTS_DIR, file);
   try {
-    const full = path.join(RESULTS_DIR, file);
     const r = JSON.parse(readFileSync(full, 'utf8'));
     if (!r.runId || !r.scenarioId) continue;
     // Older result files predate the startedAt field: fall back to file mtime.
@@ -39,57 +47,37 @@ for (const file of files) {
   } catch { /* skip malformed files */ }
 }
 
-// ── Pick best run per scenario ────────────────────────────────────────────────
-
-const SCENARIOS = ['s1', 's2', 's3', 's4'];
-const best = {};   // scenarioId → { runId, results[], startedAt }
+// ── Merge into existing state ─────────────────────────────────────────────────
+const state = existsSync(STATE_FILE) ? JSON.parse(readFileSync(STATE_FILE, 'utf8')) : { runs: [] };
+const known = new Set(state.runs.map(r => r.runId));
+let added = 0, skippedOld = 0;
+const incomplete = [];
 
 for (const [runId, results] of byRunId) {
-  if (results.length !== 3) continue;   // need all three stacks
-  const scenario  = results[0].scenarioId;
-  if (!SCENARIOS.includes(scenario)) continue;
-  const allPass   = results.every(r => r.success);
-  if (!allPass) continue;
-
-  // Use the file mtime proxy: pick the latest runId (lexicographic uuid4 isn't
-  // time-ordered, so we sort by startedAt if present, else keep last seen)
+  if (known.has(runId)) continue;
+  if (results.length !== 3) { incomplete.push(`${runId.slice(0, 8)} (${results.length}/3 stacks)`); continue; }
   const startedAt = results[0].startedAt;
-  if (!best[scenario] || startedAt > best[scenario].startedAt) {
-    best[scenario] = { runId, results, startedAt };
-  }
-}
+  if (SINCE && startedAt < SINCE) { skippedOld++; continue; }
 
-// ── Build run records ─────────────────────────────────────────────────────────
-
-const runs = [];
-for (const scenarioId of SCENARIOS) {
-  const entry = best[scenarioId];
-  if (!entry) {
-    console.warn(`No all-pass run found for ${scenarioId} — skipping`);
-    continue;
-  }
-
-  let receipt;
-  try {
-    receipt = computeReceipt(entry.results, config);
-  } catch (e) {
-    console.warn(`Could not compute receipt for ${entry.runId}: ${e.message}`);
-    continue;
-  }
-
-  runs.push({
-    runId:      entry.runId,
-    startedAt:  entry.startedAt,
-    scenarioId,
-    model:      entry.results[0].model ?? config.defaultModel,
-    results:    entry.results,
-    receipt,
+  state.runs.push({
+    runId,
+    startedAt,
+    scenarioId: results[0].scenarioId,
+    model:      results[0].model ?? config.defaultModel,
+    results,
+    receipt:    computeReceipt(results, config),
   });
-
-  console.log(`  ${scenarioId}: ${entry.runId} winner=${receipt.winner} stacks=${receipt.stacks.map(s => `${s.stack}:${s.tokensTotal}`).join(' ')}`);
+  added++;
 }
 
-// ── Write state ───────────────────────────────────────────────────────────────
+state.runs.sort((a, b) => a.startedAt.localeCompare(b.startedAt));
+writeFileSync(STATE_FILE, JSON.stringify(state, null, 2));
 
-writeFileSync(STATE_FILE, JSON.stringify({ runs }, null, 2));
-console.log(`\nWrote ${runs.length} run(s) to ${STATE_FILE}`);
+const failing = state.runs.filter(r => r.results.some(x => !x.success)).length;
+console.log(`State: ${state.runs.length} run(s) (${added} added, ${failing} with at least one failing stack)`);
+if (SINCE) console.log(`--since ${SINCE}: ${skippedOld} older run(s) left out by explicit cutoff`);
+if (incomplete.length) console.log(`Incomplete runs not added: ${incomplete.join(', ')}`);
+for (const r of state.runs) {
+  console.log(`  ${r.scenarioId} ${r.startedAt} ${r.runId.slice(0, 8)} winner=${r.receipt.winner} ` +
+    r.receipt.stacks.map(s => `${s.stack}:${s.tokensTotal}${s.success ? '' : '(FAIL)'}`).join(' '));
+}
