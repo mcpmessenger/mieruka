@@ -1,0 +1,28 @@
+{
+  "_comment": "Schema for app/state/runs.json — persistent app state for the Mieruka dashboard.",
+  "schema": {
+    "runs": [
+      {
+        "runId":      "string (uuid)",
+        "startedAt":  "ISO 8601",
+        "scenarioId": "string — s1 | s2 | s3 | s4",
+        "model":      "string — key from harness/config.json",
+        "results": [
+          {
+            "_ref": "AdapterResult — see harness/adapters/types.js",
+            "stack":       "glazyr | playwright | cdp",
+            "tokensTotal": "number",
+            "success":     "boolean",
+            "latencyMs":   "number",
+            "actions":     "ActionRecord[]"
+          }
+        ],
+        "receipt": {
+          "_ref": "Receipt — see harness/reporter.js",
+          "winner":  "string",
+          "stacks":  "StackReceipt[]"
+        }
+      }
+    ]
+  }
+}

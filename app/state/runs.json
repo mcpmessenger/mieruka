@@ -1,0 +1,912 @@
+{
+  "runs": [
+    {
+      "runId": "8dc00ae0-6114-45e1-9395-f307a243f3e2",
+      "startedAt": "2026-11-26T00:44:33.319Z",
+      "scenarioId": "s1",
+      "model": "claude-3-5-sonnet-20241022",
+      "results": [
+        {
+          "stack": "cdp",
+          "tokensIn": 45,
+          "tokensOut": 9196,
+          "tokensTotal": 9241,
+          "actions": [
+            {
+              "seq": 1,
+              "tool": "Page.navigate+DOM.getDocument",
+              "tokensIn": 21,
+              "tokensOut": 3936,
+              "durationMs": 988
+            },
+            {
+              "seq": 2,
+              "tool": "DOM.getDocument",
+              "tokensIn": 12,
+              "tokensOut": 4073,
+              "durationMs": 5
+            },
+            {
+              "seq": 3,
+              "tool": "DOM.getDocument",
+              "tokensIn": 12,
+              "tokensOut": 1187,
+              "durationMs": 2
+            }
+          ],
+          "success": true,
+          "latencyMs": 5866,
+          "scenarioId": "s1",
+          "_scenarioContext": {
+            "expectedFact": "httpbin.org",
+            "extractedFact": "httpbin.org",
+            "formSubmitStatus": "ok"
+          },
+          "_verifyReason": "Form submitted (ok); fact matched",
+          "model": "claude-3-5-sonnet-20241022",
+          "runId": "8dc00ae0-6114-45e1-9395-f307a243f3e2",
+          "startedAt": "2026-11-26T00:44:33.319Z"
+        },
+        {
+          "stack": "glazyr",
+          "tokensIn": 105,
+          "tokensOut": 842,
+          "tokensTotal": 947,
+          "actions": [
+            {
+              "seq": 1,
+              "tool": "glazyr_navigate",
+              "tokensIn": 16,
+              "tokensOut": 72,
+              "durationMs": 779
+            },
+            {
+              "seq": 2,
+              "tool": "glazyr_peek",
+              "tokensIn": 10,
+              "tokensOut": 378,
+              "durationMs": 9
+            },
+            {
+              "seq": 3,
+              "tool": "glazyr_type",
+              "tokensIn": 16,
+              "tokensOut": 40,
+              "durationMs": 17
+            },
+            {
+              "seq": 4,
+              "tool": "glazyr_type",
+              "tokensIn": 17,
+              "tokensOut": 41,
+              "durationMs": 19
+            },
+            {
+              "seq": 5,
+              "tool": "glazyr_type",
+              "tokensIn": 18,
+              "tokensOut": 42,
+              "durationMs": 17
+            },
+            {
+              "seq": 6,
+              "tool": "glazyr_type",
+              "tokensIn": 18,
+              "tokensOut": 41,
+              "durationMs": 19
+            },
+            {
+              "seq": 7,
+              "tool": "glazyr_click",
+              "tokensIn": 10,
+              "tokensOut": 228,
+              "durationMs": 575
+            }
+          ],
+          "success": true,
+          "latencyMs": 1664,
+          "scenarioId": "s1",
+          "_scenarioContext": {
+            "expectedFact": "httpbin.org",
+            "extractedFact": "httpbin.org",
+            "formSubmitStatus": "ok"
+          },
+          "_verifyReason": "Form submitted (ok); fact matched",
+          "model": "claude-3-5-sonnet-20241022",
+          "runId": "8dc00ae0-6114-45e1-9395-f307a243f3e2",
+          "startedAt": "2026-11-26T00:44:33.319Z"
+        },
+        {
+          "stack": "playwright",
+          "tokensIn": 152,
+          "tokensOut": 1784,
+          "tokensTotal": 1936,
+          "actions": [
+            {
+              "seq": 1,
+              "tool": "glazyr_navigate",
+              "tokensIn": 16,
+              "tokensOut": 13,
+              "durationMs": 392
+            },
+            {
+              "seq": 2,
+              "tool": "browser_navigate",
+              "tokensIn": 14,
+              "tokensOut": 70,
+              "durationMs": 544
+            },
+            {
+              "seq": 3,
+              "tool": "browser_snapshot",
+              "tokensIn": 3,
+              "tokensOut": 494,
+              "durationMs": 10
+            },
+            {
+              "seq": 4,
+              "tool": "browser_type",
+              "tokensIn": 24,
+              "tokensOut": 26,
+              "durationMs": 28
+            },
+            {
+              "seq": 5,
+              "tool": "browser_type",
+              "tokensIn": 25,
+              "tokensOut": 27,
+              "durationMs": 14
+            },
+            {
+              "seq": 6,
+              "tool": "browser_type",
+              "tokensIn": 26,
+              "tokensOut": 28,
+              "durationMs": 13
+            },
+            {
+              "seq": 7,
+              "tool": "browser_type",
+              "tokensIn": 24,
+              "tokensOut": 27,
+              "durationMs": 22
+            },
+            {
+              "seq": 8,
+              "tool": "browser_snapshot",
+              "tokensIn": 3,
+              "tokensOut": 519,
+              "durationMs": 14
+            },
+            {
+              "seq": 9,
+              "tool": "browser_click",
+              "tokensIn": 14,
+              "tokensOut": 109,
+              "durationMs": 658
+            },
+            {
+              "seq": 10,
+              "tool": "browser_snapshot",
+              "tokensIn": 3,
+              "tokensOut": 471,
+              "durationMs": 5
+            }
+          ],
+          "success": true,
+          "latencyMs": 6280,
+          "scenarioId": "s1",
+          "_scenarioContext": {
+            "expectedFact": "httpbin.org",
+            "extractedFact": "httpbin.org",
+            "formSubmitStatus": "ok"
+          },
+          "_verifyReason": "Form submitted (ok); fact matched",
+          "model": "claude-3-5-sonnet-20241022",
+          "runId": "8dc00ae0-6114-45e1-9395-f307a243f3e2",
+          "startedAt": "2026-11-26T00:44:33.319Z"
+        }
+      ],
+      "receipt": {
+        "runId": "8dc00ae0-6114-45e1-9395-f307a243f3e2",
+        "scenarioId": "s1",
+        "model": "claude-3-5-sonnet-20241022",
+        "generatedAt": "2026-11-26T00:45:02.387Z",
+        "winner": "glazyr",
+        "stacks": [
+          {
+            "stack": "glazyr",
+            "tokensTotal": 947,
+            "tokensPerCorrectTask": 947,
+            "estimatedCostUSD": 0.003788,
+            "latencyMs": 1664,
+            "success": true,
+            "additionalTasks": null,
+            "savingsSummary": null
+          },
+          {
+            "stack": "playwright",
+            "tokensTotal": 1936,
+            "tokensPerCorrectTask": 1936,
+            "estimatedCostUSD": 0.007744,
+            "latencyMs": 6280,
+            "success": true,
+            "additionalTasks": 1,
+            "savingsSummary": "1 more task at the same budget"
+          },
+          {
+            "stack": "cdp",
+            "tokensTotal": 9241,
+            "tokensPerCorrectTask": 9241,
+            "estimatedCostUSD": 0.036964,
+            "latencyMs": 5866,
+            "success": true,
+            "additionalTasks": 8,
+            "savingsSummary": "8 more tasks at the same budget"
+          }
+        ]
+      }
+    },
+    {
+      "runId": "cf18f13c-c701-4ef4-a417-0fae8311f787",
+      "startedAt": "2026-11-25T23:54:43.210Z",
+      "scenarioId": "s2",
+      "model": "claude-3-5-sonnet-20241022",
+      "results": [
+        {
+          "stack": "cdp",
+          "tokensIn": 109,
+          "tokensOut": 3632128,
+          "tokensTotal": 3632237,
+          "actions": [
+            {
+              "seq": 1,
+              "tool": "Page.navigate+DOM.getDocument",
+              "tokensIn": 25,
+              "tokensOut": 702572,
+              "durationMs": 2473
+            },
+            {
+              "seq": 2,
+              "tool": "DOM.getDocument",
+              "tokensIn": 12,
+              "tokensOut": 704589,
+              "durationMs": 622
+            },
+            {
+              "seq": 3,
+              "tool": "Page.navigate+DOM.getDocument",
+              "tokensIn": 24,
+              "tokensOut": 798949,
+              "durationMs": 1826
+            },
+            {
+              "seq": 4,
+              "tool": "DOM.getDocument",
+              "tokensIn": 12,
+              "tokensOut": 800965,
+              "durationMs": 706
+            },
+            {
+              "seq": 5,
+              "tool": "Page.navigate+DOM.getDocument",
+              "tokensIn": 24,
+              "tokensOut": 311537,
+              "durationMs": 1297
+            },
+            {
+              "seq": 6,
+              "tool": "DOM.getDocument",
+              "tokensIn": 12,
+              "tokensOut": 313516,
+              "durationMs": 281
+            }
+          ],
+          "success": true,
+          "latencyMs": 7783,
+          "scenarioId": "s2",
+          "_scenarioContext": {
+            "expectedFact": "1815",
+            "expectedDomains": [
+              "en.wikipedia.org",
+              "en.wikipedia.org",
+              "en.wikipedia.org"
+            ],
+            "citationUrls": [
+              "https://en.wikipedia.org/wiki/Ada_Lovelace",
+              "https://en.wikipedia.org/wiki/Charles_Babbage",
+              "https://en.wikipedia.org/wiki/Analytical_engine"
+            ],
+            "extractedFact": "1815"
+          },
+          "_verifyReason": "3 domains cited; fact matched",
+          "model": "claude-3-5-sonnet-20241022",
+          "runId": "cf18f13c-c701-4ef4-a417-0fae8311f787",
+          "startedAt": "2026-11-25T23:54:43.210Z"
+        },
+        {
+          "stack": "glazyr",
+          "tokensIn": 80,
+          "tokensOut": 49035,
+          "tokensTotal": 49115,
+          "actions": [
+            {
+              "seq": 1,
+              "tool": "glazyr_navigate",
+              "tokensIn": 20,
+              "tokensOut": 323,
+              "durationMs": 3067
+            },
+            {
+              "seq": 2,
+              "tool": "glazyr_peek",
+              "tokensIn": 10,
+              "tokensOut": 18804,
+              "durationMs": 69
+            },
+            {
+              "seq": 3,
+              "tool": "glazyr_navigate",
+              "tokensIn": 19,
+              "tokensOut": 351,
+              "durationMs": 6281
+            },
+            {
+              "seq": 4,
+              "tool": "glazyr_peek",
+              "tokensIn": 6,
+              "tokensOut": 19876,
+              "durationMs": 206
+            },
+            {
+              "seq": 5,
+              "tool": "glazyr_navigate",
+              "tokensIn": 19,
+              "tokensOut": 165,
+              "durationMs": 1320
+            },
+            {
+              "seq": 6,
+              "tool": "glazyr_peek",
+              "tokensIn": 6,
+              "tokensOut": 9516,
+              "durationMs": 30
+            }
+          ],
+          "success": true,
+          "latencyMs": 11190,
+          "scenarioId": "s2",
+          "_scenarioContext": {
+            "expectedFact": "1815",
+            "expectedDomains": [
+              "en.wikipedia.org",
+              "en.wikipedia.org",
+              "en.wikipedia.org"
+            ],
+            "citationUrls": [
+              "https://en.wikipedia.org/wiki/Ada_Lovelace",
+              "https://en.wikipedia.org/wiki/Charles_Babbage",
+              "https://en.wikipedia.org/wiki/Analytical_engine"
+            ],
+            "extractedFact": "1815"
+          },
+          "_verifyReason": "3 domains cited; fact matched",
+          "model": "claude-3-5-sonnet-20241022",
+          "runId": "cf18f13c-c701-4ef4-a417-0fae8311f787",
+          "startedAt": "2026-11-25T23:54:43.208Z"
+        },
+        {
+          "stack": "playwright",
+          "tokensIn": 81,
+          "tokensOut": 295037,
+          "tokensTotal": 295118,
+          "actions": [
+            {
+              "seq": 1,
+              "tool": "glazyr_navigate",
+              "tokensIn": 20,
+              "tokensOut": 13,
+              "durationMs": 310
+            },
+            {
+              "seq": 2,
+              "tool": "browser_navigate",
+              "tokensIn": 18,
+              "tokensOut": 89,
+              "durationMs": 1538
+            },
+            {
+              "seq": 3,
+              "tool": "browser_snapshot",
+              "tokensIn": 3,
+              "tokensOut": 106778,
+              "durationMs": 362
+            },
+            {
+              "seq": 4,
+              "tool": "browser_navigate",
+              "tokensIn": 17,
+              "tokensOut": 86,
+              "durationMs": 741
+            },
+            {
+              "seq": 5,
+              "tool": "browser_snapshot",
+              "tokensIn": 3,
+              "tokensOut": 136405,
+              "durationMs": 363
+            },
+            {
+              "seq": 6,
+              "tool": "browser_navigate",
+              "tokensIn": 17,
+              "tokensOut": 86,
+              "durationMs": 477
+            },
+            {
+              "seq": 7,
+              "tool": "browser_snapshot",
+              "tokensIn": 3,
+              "tokensOut": 51580,
+              "durationMs": 349
+            }
+          ],
+          "success": true,
+          "latencyMs": 8049,
+          "scenarioId": "s2",
+          "_scenarioContext": {
+            "expectedFact": "1815",
+            "expectedDomains": [
+              "en.wikipedia.org",
+              "en.wikipedia.org",
+              "en.wikipedia.org"
+            ],
+            "citationUrls": [
+              "https://en.wikipedia.org/wiki/Ada_Lovelace",
+              "https://en.wikipedia.org/wiki/Charles_Babbage",
+              "https://en.wikipedia.org/wiki/Analytical_engine"
+            ],
+            "extractedFact": "1815"
+          },
+          "_verifyReason": "3 domains cited; fact matched",
+          "model": "claude-3-5-sonnet-20241022",
+          "runId": "cf18f13c-c701-4ef4-a417-0fae8311f787",
+          "startedAt": "2026-11-25T23:54:43.209Z"
+        }
+      ],
+      "receipt": {
+        "runId": "cf18f13c-c701-4ef4-a417-0fae8311f787",
+        "scenarioId": "s2",
+        "model": "claude-3-5-sonnet-20241022",
+        "generatedAt": "2026-11-26T00:45:02.389Z",
+        "winner": "glazyr",
+        "stacks": [
+          {
+            "stack": "glazyr",
+            "tokensTotal": 49115,
+            "tokensPerCorrectTask": 49115,
+            "estimatedCostUSD": 0.19646,
+            "latencyMs": 11190,
+            "success": true,
+            "additionalTasks": null,
+            "savingsSummary": null
+          },
+          {
+            "stack": "playwright",
+            "tokensTotal": 295118,
+            "tokensPerCorrectTask": 295118,
+            "estimatedCostUSD": 1.180472,
+            "latencyMs": 8049,
+            "success": true,
+            "additionalTasks": 5,
+            "savingsSummary": "5 more tasks at the same budget"
+          },
+          {
+            "stack": "cdp",
+            "tokensTotal": 3632237,
+            "tokensPerCorrectTask": 3632237,
+            "estimatedCostUSD": 14.528948,
+            "latencyMs": 7783,
+            "success": true,
+            "additionalTasks": 72,
+            "savingsSummary": "72 more tasks at the same budget"
+          }
+        ]
+      }
+    },
+    {
+      "runId": "1e73a235-c40a-426b-9a34-070250c6cc01",
+      "startedAt": "2026-11-25T23:55:46.401Z",
+      "scenarioId": "s3",
+      "model": "claude-3-5-sonnet-20241022",
+      "results": [
+        {
+          "stack": "cdp",
+          "tokensIn": 45,
+          "tokensOut": 9143,
+          "tokensTotal": 9188,
+          "actions": [
+            {
+              "seq": 1,
+              "tool": "Page.navigate+DOM.getDocument",
+              "tokensIn": 21,
+              "tokensOut": 3931,
+              "durationMs": 988
+            },
+            {
+              "seq": 2,
+              "tool": "DOM.getDocument",
+              "tokensIn": 12,
+              "tokensOut": 4034,
+              "durationMs": 5
+            },
+            {
+              "seq": 3,
+              "tool": "DOM.getDocument",
+              "tokensIn": 12,
+              "tokensOut": 1178,
+              "durationMs": 2
+            }
+          ],
+          "success": true,
+          "latencyMs": 5679,
+          "scenarioId": "s3",
+          "_scenarioContext": {
+            "s3Phase": 2,
+            "preKillSnapshot": {
+              "custname": "Mieruka",
+              "custemail": "stitch@mieruka.dev",
+              "comments": "s3-pre-kill"
+            },
+            "postResumeSnapshot": {
+              "custname": "Mieruka",
+              "custemail": "stitch@mieruka.dev",
+              "comments": "s3-pre-kill"
+            },
+            "formSubmitStatus": "ok"
+          },
+          "_verifyReason": "State resumed correctly; form submitted",
+          "model": "claude-3-5-sonnet-20241022",
+          "_phase1Tokens": 7999,
+          "_tokensToResume": 9188,
+          "_totalBothPhases": 17187,
+          "runId": "1e73a235-c40a-426b-9a34-070250c6cc01",
+          "startedAt": "2026-11-25T23:55:46.401Z"
+        },
+        {
+          "stack": "glazyr",
+          "tokensIn": 22,
+          "tokensOut": 536,
+          "tokensTotal": 558,
+          "actions": [
+            {
+              "seq": 1,
+              "tool": "glazyr_peek",
+              "tokensIn": 6,
+              "tokensOut": 468,
+              "durationMs": 8
+            },
+            {
+              "seq": 2,
+              "tool": "glazyr_peek",
+              "tokensIn": 10,
+              "tokensOut": 34,
+              "durationMs": 5
+            },
+            {
+              "seq": 3,
+              "tool": "glazyr_peek",
+              "tokensIn": 6,
+              "tokensOut": 34,
+              "durationMs": 5
+            }
+          ],
+          "success": true,
+          "latencyMs": 223,
+          "scenarioId": "s3",
+          "_scenarioContext": {
+            "s3Phase": 2,
+            "preKillSnapshot": {
+              "custname": "Mieruka",
+              "custemail": "stitch@mieruka.dev",
+              "comments": "s3-pre-kill"
+            },
+            "postResumeSnapshot": {
+              "custname": "Mieruka",
+              "custemail": "stitch@mieruka.dev",
+              "comments": "s3-pre-kill"
+            },
+            "formSubmitStatus": "ok"
+          },
+          "_verifyReason": "State resumed correctly; form submitted",
+          "model": "claude-3-5-sonnet-20241022",
+          "_phase1Tokens": 653,
+          "_tokensToResume": 558,
+          "_totalBothPhases": 1211,
+          "runId": "1e73a235-c40a-426b-9a34-070250c6cc01",
+          "startedAt": "2026-11-25T23:55:46.401Z"
+        },
+        {
+          "stack": "playwright",
+          "tokensIn": 111,
+          "tokensOut": 1290,
+          "tokensTotal": 1401,
+          "actions": [
+            {
+              "seq": 1,
+              "tool": "glazyr_peek",
+              "tokensIn": 6,
+              "tokensOut": 13,
+              "durationMs": 292
+            },
+            {
+              "seq": 2,
+              "tool": "browser_navigate",
+              "tokensIn": 14,
+              "tokensOut": 70,
+              "durationMs": 258
+            },
+            {
+              "seq": 3,
+              "tool": "browser_type",
+              "tokensIn": 23,
+              "tokensOut": 88,
+              "durationMs": 27
+            },
+            {
+              "seq": 4,
+              "tool": "browser_type",
+              "tokensIn": 26,
+              "tokensOut": 29,
+              "durationMs": 12
+            },
+            {
+              "seq": 5,
+              "tool": "browser_type",
+              "tokensIn": 22,
+              "tokensOut": 26,
+              "durationMs": 12
+            },
+            {
+              "seq": 6,
+              "tool": "browser_snapshot",
+              "tokensIn": 3,
+              "tokensOut": 523,
+              "durationMs": 9
+            },
+            {
+              "seq": 7,
+              "tool": "browser_click",
+              "tokensIn": 14,
+              "tokensOut": 74,
+              "durationMs": 640
+            },
+            {
+              "seq": 8,
+              "tool": "browser_snapshot",
+              "tokensIn": 3,
+              "tokensOut": 467,
+              "durationMs": 5
+            }
+          ],
+          "success": true,
+          "latencyMs": 4951,
+          "scenarioId": "s3",
+          "_scenarioContext": {
+            "s3Phase": 2,
+            "preKillSnapshot": {
+              "custname": "Mieruka",
+              "custemail": "stitch@mieruka.dev",
+              "comments": "s3-pre-kill"
+            },
+            "postResumeSnapshot": {
+              "custname": "Mieruka",
+              "custemail": "stitch@mieruka.dev",
+              "comments": "s3-pre-kill"
+            },
+            "formSubmitStatus": "ok"
+          },
+          "_verifyReason": "State resumed correctly; form submitted",
+          "model": "claude-3-5-sonnet-20241022",
+          "_phase1Tokens": 329,
+          "_tokensToResume": 1401,
+          "_totalBothPhases": 1730,
+          "runId": "1e73a235-c40a-426b-9a34-070250c6cc01",
+          "startedAt": "2026-11-25T23:55:46.401Z"
+        }
+      ],
+      "receipt": {
+        "runId": "1e73a235-c40a-426b-9a34-070250c6cc01",
+        "scenarioId": "s3",
+        "model": "claude-3-5-sonnet-20241022",
+        "generatedAt": "2026-11-26T00:45:02.389Z",
+        "winner": "glazyr",
+        "stacks": [
+          {
+            "stack": "glazyr",
+            "tokensTotal": 558,
+            "tokensPerCorrectTask": 558,
+            "estimatedCostUSD": 0.002232,
+            "latencyMs": 223,
+            "success": true,
+            "additionalTasks": null,
+            "savingsSummary": null
+          },
+          {
+            "stack": "playwright",
+            "tokensTotal": 1401,
+            "tokensPerCorrectTask": 1401,
+            "estimatedCostUSD": 0.005604,
+            "latencyMs": 4951,
+            "success": true,
+            "additionalTasks": 1,
+            "savingsSummary": "1 more task at the same budget"
+          },
+          {
+            "stack": "cdp",
+            "tokensTotal": 9188,
+            "tokensPerCorrectTask": 9188,
+            "estimatedCostUSD": 0.036752,
+            "latencyMs": 5679,
+            "success": true,
+            "additionalTasks": 15,
+            "savingsSummary": "15 more tasks at the same budget"
+          }
+        ]
+      }
+    },
+    {
+      "runId": "67f2bcb8-d45a-4671-86c4-33bf3bc1fa14",
+      "startedAt": "2026-11-25T23:58:01.505Z",
+      "scenarioId": "s4",
+      "model": "claude-3-5-sonnet-20241022",
+      "results": [
+        {
+          "stack": "cdp",
+          "tokensIn": 35,
+          "tokensOut": 250290,
+          "tokensTotal": 250325,
+          "actions": [
+            {
+              "seq": 1,
+              "tool": "Page.navigate+DOM.getDocument",
+              "tokensIn": 23,
+              "tokensOut": 124148,
+              "durationMs": 1410
+            },
+            {
+              "seq": 2,
+              "tool": "DOM.getDocument",
+              "tokensIn": 12,
+              "tokensOut": 126142,
+              "durationMs": 114
+            }
+          ],
+          "success": true,
+          "latencyMs": 2064,
+          "scenarioId": "s4",
+          "_scenarioContext": {
+            "expectedText": "plain text is a loose term for unformatted text",
+            "extractedText": "In computing, plain text is a loose term for unformatted text or nontextual data represented as text (e.g. file contents) using printable characters (for example letters, digits, symbols, spaces, tabs, line breaks) in a character encoding. In principle, plain text can be in any encoding, but today usually implies UTF-8."
+          },
+          "_verifyReason": "Key phrase found in extracted text",
+          "model": "claude-3-5-sonnet-20241022",
+          "runId": "67f2bcb8-d45a-4671-86c4-33bf3bc1fa14",
+          "startedAt": "2026-11-25T23:58:01.505Z"
+        },
+        {
+          "stack": "glazyr",
+          "tokensIn": 28,
+          "tokensOut": 5358,
+          "tokensTotal": 5386,
+          "actions": [
+            {
+              "seq": 1,
+              "tool": "glazyr_navigate",
+              "tokensIn": 18,
+              "tokensOut": 130,
+              "durationMs": 324
+            },
+            {
+              "seq": 2,
+              "tool": "glazyr_peek",
+              "tokensIn": 10,
+              "tokensOut": 5228,
+              "durationMs": 23
+            }
+          ],
+          "success": true,
+          "latencyMs": 560,
+          "scenarioId": "s4",
+          "_scenarioContext": {
+            "expectedText": "plain text is a loose term for unformatted text",
+            "extractedText": "In computing [5092] -> /wiki/Computing , plain text is a loose term for unformatted text or nontextual data represented as text (e.g. file contents) using printable characters [5094] -> /wiki/Graphic_character (for example letters, digits, symbols, spaces, tabs, line breaks) in a character encoding [5095] -> /wiki/Character_encoding . In principle, plain text can be in any encoding, but today usually implies UTF-8 [5096] -> /wiki/UTF-8 ."
+          },
+          "_verifyReason": "Key phrase found in extracted text",
+          "model": "claude-3-5-sonnet-20241022",
+          "runId": "67f2bcb8-d45a-4671-86c4-33bf3bc1fa14",
+          "startedAt": "2026-11-25T23:58:01.505Z"
+        },
+        {
+          "stack": "playwright",
+          "tokensIn": 37,
+          "tokensOut": 13270,
+          "tokensTotal": 13307,
+          "actions": [
+            {
+              "seq": 1,
+              "tool": "glazyr_navigate",
+              "tokensIn": 18,
+              "tokensOut": 13,
+              "durationMs": 301
+            },
+            {
+              "seq": 2,
+              "tool": "browser_navigate",
+              "tokensIn": 16,
+              "tokensOut": 83,
+              "durationMs": 556
+            },
+            {
+              "seq": 3,
+              "tool": "browser_snapshot",
+              "tokensIn": 3,
+              "tokensOut": 13174,
+              "durationMs": 67
+            }
+          ],
+          "success": true,
+          "latencyMs": 4786,
+          "scenarioId": "s4",
+          "_scenarioContext": {
+            "expectedText": "plain text is a loose term for unformatted text",
+            "extractedText": "d in an window In , plain text is a loose term for unformatted text or nontextual data represented as text (e.g. file contents) using (for example letters, digits, symbols, spaces, tabs, line breaks) in a . In principle, plain text can be in any encoding, but today usually implies . Plain text is different from , where"
+          },
+          "_verifyReason": "Key phrase found in extracted text",
+          "model": "claude-3-5-sonnet-20241022",
+          "runId": "67f2bcb8-d45a-4671-86c4-33bf3bc1fa14",
+          "startedAt": "2026-11-25T23:58:01.505Z"
+        }
+      ],
+      "receipt": {
+        "runId": "67f2bcb8-d45a-4671-86c4-33bf3bc1fa14",
+        "scenarioId": "s4",
+        "model": "claude-3-5-sonnet-20241022",
+        "generatedAt": "2026-11-26T00:45:02.389Z",
+        "winner": "glazyr",
+        "stacks": [
+          {
+            "stack": "glazyr",
+            "tokensTotal": 5386,
+            "tokensPerCorrectTask": 5386,
+            "estimatedCostUSD": 0.021544,
+            "latencyMs": 560,
+            "success": true,
+            "additionalTasks": null,
+            "savingsSummary": null
+          },
+          {
+            "stack": "playwright",
+            "tokensTotal": 13307,
+            "tokensPerCorrectTask": 13307,
+            "estimatedCostUSD": 0.053228,
+            "latencyMs": 4786,
+            "success": true,
+            "additionalTasks": 1,
+            "savingsSummary": "1 more task at the same budget"
+          },
+          {
+            "stack": "cdp",
+            "tokensTotal": 250325,
+            "tokensPerCorrectTask": 250325,
+            "estimatedCostUSD": 1.0013,
+            "latencyMs": 2064,
+            "success": true,
+            "additionalTasks": 45,
+            "savingsSummary": "45 more tasks at the same budget"
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -13,3 +13,7 @@ build/
 
 # NOTE: .kiro is intentionally NOT ignored. Kiroween rules require /.kiro at
 # the repo root, and gitignoring it disqualifies the entry.
+
+# Generated harness output (the dashboard's seeded runs live in app/state/runs.json)
+harness/results/*
+!harness/results/.gitkeep

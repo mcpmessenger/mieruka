@@ -8,13 +8,16 @@
     "node": ">=20.0.0"
   },
   "scripts": {
+    "start": "node app/server.js",
     "test": "node --experimental-vm-modules node_modules/jest/bin/jest.js --testPathPattern=harness/",
     "benchmark": "node harness/index.js",
-    "update-baseline": "node harness/index.js --scenario s1 --update-baseline"
+    "update-baseline": "node harness/index.js --scenario s1 --update-baseline",
+    "seed": "node app/seed-state.js"
   },
   "dependencies": {
     "@glazyr/mcp": "0.3.3",
     "@modelcontextprotocol/sdk": "^1.32.2",
+    "express": "^5.3.0",
     "puppeteer-core": "^25.19.0",
     "tiktoken": "^1.0.21",
     "uuid": "^11.1.0"

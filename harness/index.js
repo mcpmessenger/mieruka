@@ -197,6 +197,8 @@ async function main() {
 
   const scenarioMod = await loadScenario(scenarioId);
   const runId       = uuidv4();
+  const startedAt   = new Date().toISOString();
+  console.log(`RUN_ID=${runId}`);   // machine-readable: the dashboard parses this line
 
   // S3 uses a special two-phase runner
   const adapterRunner = scenarioId === 's3'
@@ -217,6 +219,7 @@ async function main() {
   // Write result files — inject runId into each result before writing
   const paths = results.map(r => {
     r.runId = runId;
+    r.startedAt = startedAt;
     return writeResult(runId, r);
   });
   console.log('\nResults written:');
