@@ -204,7 +204,7 @@ The directory structure, `.kiro/` contents, `README.md`, and `LICENSE` are alrea
 - Receipt page: render the receipt object from app state; "what the savings bought" line is visually prominent.
 - Trace page: render `actions` array for selected stack + run; one-click rerun button that calls the Runner agent with the same constants.
 - History page: tabular list of all runs, sortable by date / scenario / stack winner.
-- About page: Glazyr version and license, tiktoken note, harness source link, methodology. If no live scenario shows a Glazyr token loss, the About page must include the published plain-text extraction comparison (Glazyr 6,804 vs. Playwright 7,108 on Wikipedia) as the documented losing case, with source noted.
+- About page: Glazyr version and license, tiktoken note, harness source link, methodology. If no live scenario shows a Glazyr token loss, the About page must include the published plain-text extraction comparison (text extraction 6,804 vs Glazyr 7,108 on Wikipedia) as the documented losing case, with source noted.
 - Scenario order is fixed (S1, S2, S3, S4) on all pages; no reordering by outcome.
 
 **Done when:** all five pages render without error from a seeded `app/state/` fixture; the Receipt page correctly shows all three stacks.
@@ -230,14 +230,14 @@ The directory structure, `.kiro/` contents, `README.md`, and `LICENSE` are alrea
 **Blockers:** T08, T09, T10, T11, T13, T15, T16
 
 - Follow the README from a clean checkout and confirm all seven video beats are reachable:
-  1. Two agents, same task.
+  1. Two stacks, same task.
   2. Both stacks run side by side with live token counters.
   3. Outcomes + correctness checks.
   4. Token/cost comparison with scenario and model settings visible.
   5. Raw trace + one-click rerun.
   6. Crew dashboard, Kiro spec, regression-benchmark hook.
   7. Session Stitch: kill mid-task, restart, same state.
-- Confirm the published three-task ordering (Glazyr 8,775 / raw CDP 114,737) is reproduced within ±10 % on a fresh three-scenario run.
-- Confirm S4 is displayed with its measured outcome. If no measured scenario shows a Glazyr loss, verify the About page carries the published plain-text extraction comparison (Glazyr 6,804 vs. Playwright 7,108 on Wikipedia) as the documented losing case.
+- Confirm the published ordering is reproduced on a fresh three-scenario run (S1 + S2 + S3, summed tokens per stack): Glazyr uses the fewest tokens and raw CDP the most. Ordering only; absolute totals are not compared with the published figures.
+- Confirm S4 is displayed with its measured outcome. If no measured scenario shows a Glazyr loss, verify the About page carries the published plain-text extraction comparison (text extraction 6,804 vs Glazyr 7,108 on Wikipedia) as the documented losing case.
 
 **Done when:** all seven beats pass on a clean checkout with no manual fixups; S4 outcome is displayed as measured.

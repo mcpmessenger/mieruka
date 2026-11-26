@@ -118,6 +118,11 @@ registerCheck('s3', (_result, ctx) => {
   if (!ctx.preKillSnapshot || !ctx.postResumeSnapshot) {
     return { success: false, reason: 'ctx.preKillSnapshot or ctx.postResumeSnapshot not set' };
   }
+  // A re-attached resume only counts if the agent-side process really died
+  // between the phases (phase 1 ends with a confirmed SIGKILL of the launcher).
+  if (ctx.resumeMode === 'reattached' && ctx.launcherKill?.dead !== true) {
+    return { success: false, reason: `Launcher kill not confirmed before resume (${ctx.launcherKill?.refused ?? 'no kill record'})` };
+  }
   const snapshotKeys = Object.keys(ctx.preKillSnapshot);
   const mismatches = snapshotKeys.filter(k =>
     ctx.preKillSnapshot[k] !== ctx.postResumeSnapshot[k]

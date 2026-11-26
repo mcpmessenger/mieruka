@@ -1,0 +1,45 @@
+# Regression benchmark (REQ-08). Fails the build when tests fail, when any
+# stack fails S1's correctness check, or when any stack's S1 tokensTotal is
+# more than 10% above harness/baselines.json.
+#
+# Runs on a self-hosted Windows runner, not a GitHub-hosted one: the Glazyr
+# adapter launches Glazyr through wsl.exe into a WSL distro named
+# glazyr-internal (see .kiro/settings/mcp.json), which hosted runners do not
+# have. Register the runner with the extra label "glazyr" on a machine that
+# matches the README's Quick start prerequisites.
+
+name: regression
+
+on:
+  push:
+  pull_request:
+
+concurrency:
+  # Runs share one Glazyr browser; never run two at once on the same runner.
+  group: mieruka-regression
+  cancel-in-progress: false
+
+jobs:
+  regression:
+    runs-on: [self-hosted, Windows, glazyr]
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Install browsers (Playwright MCP + raw CDP)
+        run: |
+          npx --yes @playwright/mcp@latest install-browser chrome-for-testing
+          npx --yes playwright install chromium
+
+      - name: Unit tests and live adapter smoke tests
+        run: npm test
+
+      - name: S1 regression check
+        run: node harness/index.js --scenario s1 --regression-check

@@ -96,6 +96,28 @@ describe('S2 correctness check', () => {
 describe('S3 correctness check', () => {
   const baseResult = { scenarioId: 's3', stack: 'cdp', success: false };
 
+  test('re-attached resume fails if the launcher kill was not confirmed', () => {
+    const snap = { name: 'Alice' };
+    const ctx = { resumeMode: 'reattached', launcherKill: { dead: false, refused: 'could not identify launcher' },
+      preKillSnapshot: snap, postResumeSnapshot: { ...snap }, formSubmitStatus: 'ok' };
+    const vr = verify({ ...baseResult }, ctx);
+    expect(vr.success).toBe(false);
+    expect(vr.reason).toMatch(/Launcher kill not confirmed/);
+  });
+
+  test('re-attached resume fails with no kill record at all', () => {
+    const snap = { name: 'Alice' };
+    const ctx = { resumeMode: 'reattached', preKillSnapshot: snap, postResumeSnapshot: { ...snap }, formSubmitStatus: 'ok' };
+    expect(verify({ ...baseResult }, ctx).success).toBe(false);
+  });
+
+  test('re-attached resume passes after a confirmed kill with matching state', () => {
+    const snap = { name: 'Alice' };
+    const ctx = { resumeMode: 'reattached', launcherKill: { pid: 123, signal: 'SIGKILL', dead: true },
+      preKillSnapshot: snap, postResumeSnapshot: { ...snap }, formSubmitStatus: 'ok' };
+    expect(verify({ ...baseResult }, ctx).success).toBe(true);
+  });
+
   test('passes when snapshot matches and form submits', () => {
     const snap = { name: 'Alice', email: 'alice@example.com', size: 'medium' };
     const ctx = {

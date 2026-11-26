@@ -23,6 +23,16 @@ Neither Glazyr nor Playwright MCP returns standard `usage` fields in their MCP r
 
 The counting method used for each stack is shown on the dashboard About page.
 
+## Session Stitch (S3)
+
+Phase 1 fills the form. Then, for Glazyr, the harness kills the agent's MCP server mid-task: it SIGKILLs this session's `launcher.js` process in WSL (`harness/adapters/glazyr-process.js`).
+
+- **Identifying the launcher:** the harness compares the WSL launcher PIDs just before and just after connecting. If it can't identify exactly one new launcher, it refuses to kill anything, so the IDE's own Glazyr connection is never touched. S3 then fails for Glazyr.
+- **Phase 2:** a new launcher is started. Glazyr's resident bridge and browser are not killed, and their PIDs are recorded before the kill, after it, and at resume.
+- **What the check requires:** a confirmed kill, and form values read back from the page that match the pre-kill values.
+
+Playwright MCP and raw CDP do a cold restart in phase 2: they navigate fresh and re-fill the form from the snapshot file.
+
 ## Page settling (S2)
 
 Each stack must read a fully loaded page:

@@ -70,7 +70,7 @@ async function loadScenario(scenarioId) {
 
 // ── Run one adapter ───────────────────────────────────────────────────────────
 
-async function runAdapter(stackName, scenarioId, scenarioMod, model, extraCtx = {}) {
+async function runAdapter(stackName, scenarioId, scenarioMod, model, extraCtx = {}, glazyrOpts = {}) {
   console.log(`  [${stackName}] starting...`);
   const ctx = { ...extraCtx };  // scenario populates this during the run
   let result;
@@ -78,7 +78,7 @@ async function runAdapter(stackName, scenarioId, scenarioMod, model, extraCtx = 
   const runScenario = async (toolCtx) => scenarioMod.runScenario(toolCtx, ctx);
 
   if (stackName === 'glazyr') {
-    result = await runGlazyr({ scenarioId, runScenario });
+    result = await runGlazyr({ scenarioId, runScenario, ...glazyrOpts });
   } else if (stackName === 'playwright') {
     result = await runPlaywright({ scenarioId, runScenario });
   } else if (stackName === 'cdp') {
@@ -108,12 +108,31 @@ async function runAdapter(stackName, scenarioId, scenarioMod, model, extraCtx = 
  * stored in result._phase1Tokens for the receipt comparison.
  */
 async function runAdapterS3(stackName, scenarioMod, model) {
-  console.log(`  [${stackName}] S3 phase 1 (fill + snapshot)...`);
-  const phase1Result = await runAdapter(stackName, 's3', scenarioMod, model, { s3Phase: 1 });
+  // Glazyr: phase 1 ends by SIGKILLing this session's launcher process mid-task
+  // (form filled, not submitted); phase 2 starts a new launcher. Playwright MCP
+  // and CDP do a cold restart in phase 2 either way.
+  console.log(`  [${stackName}] S3 phase 1 (fill + snapshot${stackName === 'glazyr' ? ' + kill launcher' : ''})...`);
+  const phase1Result = await runAdapter(stackName, 's3', scenarioMod, model, { s3Phase: 1 },
+    stackName === 'glazyr' ? { killAtEnd: true } : {});
   const phase1Tokens = phase1Result.tokensTotal;
+  const launcherKill = phase1Result._process?.kill ?? null;
+  if (stackName === 'glazyr') {
+    console.log(`  [glazyr] launcher pid ${phase1Result._process?.launcherPid ?? '?'} ${launcherKill?.dead ? 'killed (SIGKILL), confirmed gone' : 'NOT killed: ' + (launcherKill?.refused ?? 'still running')}`);
+  }
 
   console.log(`  [${stackName}] S3 phase 2 (resume + submit)...`);
-  const phase2Result = await runAdapter(stackName, 's3', scenarioMod, model, { s3Phase: 2 });
+  const phase2Result = await runAdapter(stackName, 's3', scenarioMod, model, { s3Phase: 2, launcherKill },
+    stackName === 'glazyr' ? { trackProcess: true } : {});
+  if (stackName === 'glazyr') {
+    phase2Result._stitch = {
+      killedLauncherPid: phase1Result._process?.launcherPid ?? null,
+      kill:              launcherKill,
+      newLauncherPid:    phase2Result._process?.launcherPid ?? null,
+      residentBeforeKill: phase1Result._process?.residentAtStart ?? null,
+      residentAfterKill:  phase1Result._process?.residentAfterKill ?? null,
+      residentAtResume:   phase2Result._process?.residentAtStart ?? null,
+    };
+  }
   phase2Result._phase1Tokens      = phase1Tokens;
   phase2Result._tokensToResume    = phase2Result.tokensTotal;
   phase2Result._totalBothPhases   = phase1Tokens + phase2Result.tokensTotal;

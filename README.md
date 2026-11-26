@@ -53,6 +53,14 @@ Regression check (also run by the Kiro hook in `.kiro/hooks/regression-benchmark
 node harness/index.js --scenario s1 --regression-check   # exits 1 if any stack is >10% above harness/baselines.json
 ```
 
+## Continuous integration
+
+`.github/workflows/regression.yml` runs on every push and pull request: `npm ci`, the browser installs, `npm test`, and the S1 regression check. The build fails if a test fails, if any stack fails S1's correctness check, or if any stack's S1 tokens are more than 10% above `harness/baselines.json`.
+
+The Kiro hook runs the same check on save, but a Kiro `PostFileSave` hook that exits non-zero fails silently. The workflow is what actually fails a build.
+
+The workflow needs a **self-hosted Windows runner** with the label `glazyr`, on a machine that meets the Quick start prerequisites. GitHub-hosted runners don't have the `glazyr-internal` WSL distro that the Glazyr adapter launches through `wsl.exe`.
+
 ## Dependencies
 
 | Package | Version | License | Role |
