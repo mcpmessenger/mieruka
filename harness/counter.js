@@ -158,7 +158,10 @@ export function createCounter() {
 
       const durationMs = Date.now() - startMs;
       seq += 1;
-      actions.push({ seq, tool, tokensIn, tokensOut, durationMs });
+      // Diagnostics only (does not affect counts): the start of what the
+      // stack returned, so a failed run's trace shows why it failed.
+      const head = extractResponseText(response).slice(0, 200);
+      actions.push({ seq, tool, tokensIn, tokensOut, durationMs, isError: response?.isError === true, head });
       totalIn  += tokensIn;
       totalOut += tokensOut;
       return { tokensIn, tokensOut, durationMs };
