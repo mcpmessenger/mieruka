@@ -175,6 +175,10 @@ function killGlazyrBrowserAndBridge() {
   const wsl = a => execFileSync('wsl.exe', [...DISTRO, ...a], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
   const procs = () => wsl(['ps', '-eo', 'pid=,ppid=,args=']).split('\n').map(l => l.trim().match(/^(\d+)\s+(\d+)\s+(.*)$/)).filter(Boolean)
     .map(([, p, pp, args]) => ({ pid: Number(p), ppid: Number(pp), args }));
+  // Survival check: a process in state Z (defunct) has been killed and only awaits reaping by its
+  // parent (the pinned bridge owns the browser and reaps lazily), so it counts as dead.
+  const liveProcs = () => wsl(['ps', '-eo', 'pid=,stat=']).split('\n').map(l => l.trim().match(/^(\d+)\s+(\S+)/)).filter(Boolean)
+    .filter(([, , stat]) => !stat.startsWith('Z')).map(([, p]) => ({ pid: Number(p) }));
   const all = procs();
   const byPid = new Map(all.map(p => [p.pid, p]));
   const exeOf = p => p.args.split(' ')[0];
@@ -210,7 +214,7 @@ function killGlazyrBrowserAndBridge() {
   try { wsl(['kill', '-9', ...targets.map(String)]); } catch { /* verified below */ }
   let alive = [];
   for (let i = 0; i < 12; i++) {
-    alive = procs().filter(p => targets.includes(p.pid)).map(p => p.pid);
+    alive = liveProcs().filter(p => targets.includes(p.pid)).map(p => p.pid);
     if (!alive.includes(browser.pid) && !alive.includes(bridge.pid)) break;
     execFileSync(process.execPath, ['-e', 'setTimeout(() => {}, 250)']);
   }
