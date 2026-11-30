@@ -1,0 +1,224 @@
+/**
+ * resume-01 runner — one run of case (a): browser stays alive after the kill.
+ *
+ *   node harness/resume-01/run.mjs [--model claude-sonnet-4-5-20250929]
+ *
+ * Holds the machine-wide run lock for the whole run. Starts the fixture and a
+ * trace watcher inside WSL, runs Agent A until the kill trigger, SIGKILLs it,
+ * then runs Agent B (resume from trace) and Control C (from scratch), scores
+ * criteria 1-6 and writes artifacts to harness/resume-01/artifacts/<runId>/.
+ */
+
+import { spawn, execFileSync } from 'child_process';
+import { createInterface } from 'readline';
+import { appendFileSync, mkdirSync, readFileSync, writeFileSync, existsSync } from 'fs';
+import path from 'path';
+import { fileURLToPath } from 'url';
+import { tryAcquireLock, LOCK_FILE } from '../lock.js';
+import { createMcpClient } from '../adapters/mcp-client.js';
+import { GLAZYR_034, TRACE_DIR, DEFAULT_MODEL, FIXTURE_PORT, FIXTURE_BASE, TASK, RESUME_INSTRUCTION } from './task.mjs';
+
+const HERE   = path.dirname(fileURLToPath(import.meta.url));
+const arg    = (n, d) => { const i = process.argv.indexOf(n); return i !== -1 ? process.argv[i + 1] : d; };
+const MODEL  = arg('--model', DEFAULT_MODEL);
+const RUN_ID = new Date().toISOString().replace(/[-:]/g, '').replace(/\..+/, '').replace('T', '-');
+const ART    = path.join(HERE, 'artifacts', RUN_ID);
+const DISTRO = ['-d', 'glazyr-internal', '-u', 'root', '--'];
+const toWsl  = p => '/mnt/' + p[0].toLowerCase() + p.slice(2).replace(/\\/g, '/');
+const sleep  = ms => new Promise(r => setTimeout(r, ms));
+mkdirSync(ART, { recursive: true });
+const note = s => { const line = `${new Date().toISOString()} ${s}`; console.log(line); appendFileSync(path.join(ART, 'runner.log'), line + '\n'); };
+
+// ── Lock ─────────────────────────────────────────────────────────────────────
+for (let i = 0; ; i++) {
+  const r = tryAcquireLock();
+  if (r.acquired) break;
+  if (i === 0) note(`waiting for the run lock (held by pid ${r.holder}, ${LOCK_FILE})`);
+  if (i > 450) { note('gave up waiting for the lock'); process.exit(1); }
+  await sleep(2000);
+}
+note(`run ${RUN_ID}: lock acquired; model ${MODEL}; case (a)`);
+
+// ── Fixture + trace watcher (both inside WSL) ────────────────────────────────
+const fixtureLog = `/tmp/resume-01-${RUN_ID}.jsonl`;
+const fixture = spawn('wsl.exe', [...DISTRO, 'node', toWsl(path.join(HERE, 'fixture', 'server.cjs')), '--port', String(FIXTURE_PORT), '--log', fixtureLog], { stdio: 'ignore' });
+const watcher = spawn('wsl.exe', [...DISTRO, 'node', toWsl(path.join(HERE, 'trace-watch.cjs')), '--dir', TRACE_DIR], { stdio: ['ignore', 'pipe', 'ignore'] });
+
+const events = [];            // { file, line, record, at }
+let watcherReady = false;
+createInterface({ input: watcher.stdout }).on('line', l => {
+  let m; try { m = JSON.parse(l); } catch { return; }
+  if (m.ready) { watcherReady = true; return; }
+  if (m.record) { events.push({ ...m, at: Date.now() }); onRecord(events[events.length - 1]); }
+});
+
+async function cleanup() {
+  for (const pat of [`server.cjs --port ${FIXTURE_PORT}`, 'trace-watch.cjs']) {
+    try { execFileSync('wsl.exe', [...DISTRO, 'pkill', '-f', pat], { stdio: 'ignore' }); } catch { /* not running */ }
+  }
+  fixture.kill(); watcher.kill();
+}
+
+for (let i = 0; i < 50; i++) {
+  if (watcherReady) { try { if ((await (await fetch(`${FIXTURE_BASE}_health`)).text()) === 'ok') break; } catch { /* starting */ } }
+  await sleep(200);
+}
+if (!watcherReady) { note('trace watcher did not start'); await cleanup(); process.exit(1); }
+note('fixture and trace watcher up');
+const phase = name => fetch(`${FIXTURE_BASE}_phase?name=${name}`).then(r => r.text());
+
+// ── Agents ───────────────────────────────────────────────────────────────────
+function spawnAgent(role) {
+  const child = spawn(process.execPath, [path.join(HERE, 'agent.mjs'), '--role', role, '--model', MODEL,
+    '--log', path.join(ART, `${role}-tools.jsonl`), '--out', path.join(ART, `${role}-result.json`)],
+    { stdio: ['ignore', 'pipe', 'pipe'], env: process.env });
+  child.stdout.on('data', d => appendFileSync(path.join(ART, `${role}-stdio.log`), d));
+  child.stderr.on('data', d => appendFileSync(path.join(ART, `${role}-stdio.log`), d));
+  const exited = new Promise(r => child.on('exit', (code, signal) => r({ code, signal })));
+  return { child, exited, startedAt: Date.now(), startIndex: events.length };
+}
+
+// Session tracking: the first session_start after an agent starts is its session.
+const sessions = {};          // role -> session id
+let current = null;           // role whose session_start we are waiting for
+let traceFile = null;
+const actions = {};           // session -> Map(n -> action record)
+const outcomes = {};          // session -> Map(ref -> outcome record)
+let killed = null, submitClickBeforeKill = null, agentA = null;
+
+function onRecord(ev) {
+  const r = ev.record;
+  if (r.kind === 'session_start' && current && !sessions[current]) {
+    sessions[current] = r.session; traceFile ??= ev.file;
+    note(`${current} session = ${r.session} (trace ${ev.file})`);
+  }
+  if (!r.session) return;
+  (actions[r.session] ??= new Map()); (outcomes[r.session] ??= new Map());
+  if (r.kind === 'action') actions[r.session].set(r.n, r);
+  if (r.kind === 'action_outcome') outcomes[r.session].set(r.ref, r);
+
+  // Kill trigger: only for A, only before the kill
+  if (r.session !== sessions.A || killed) return;
+  if (r.kind === 'action' && r.action === 'click' && /SUBMIT/.test(r.target?.sig?.fctype ?? '')) {
+    submitClickBeforeKill = r.n;
+    note(`INVALID: A clicked a submit control (n=${r.n}) before the kill point`);
+  }
+  if (r.kind === 'action_outcome') {
+    const act = actions[r.session].get(r.ref);
+    const isSecret = act?.action === 'type' && (act.value_redacted === true || /PASSWORD/.test(act.target?.sig?.fctype ?? '') || act.target?.sig?.name === 'secret');
+    if (isSecret && agentA) {
+      try { process.kill(agentA.child.pid, 'SIGKILL'); } catch (e) { note(`kill failed: ${e.message}`); }
+      killed = { at: Date.now(), actionN: act.n, outcomeN: r.n, pid: agentA.child.pid };
+      note(`KILL: SIGKILL agent A pid ${agentA.child.pid} on action_outcome n=${r.n} (type into secret, action n=${act.n})`);
+    }
+  }
+}
+
+async function runRole(role, timeoutMs) {
+  await phase(role);
+  current = role;
+  const a = spawnAgent(role);
+  if (role === 'A') agentA = a;
+  const res = await Promise.race([a.exited, sleep(timeoutMs).then(() => 'timeout')]);
+  if (res === 'timeout') { try { process.kill(a.child.pid, 'SIGKILL'); } catch {} note(`${role} timed out after ${timeoutMs / 1000}s`); }
+  current = null;
+  return { ...a, exit: res };
+}
+
+note('phase A: start');
+const A = await runRole('A', 6 * 60_000);
+await sleep(3000);   // let the bridge write any last records
+note(`phase A: ended (${JSON.stringify(A.exit)}), killed=${!!killed}`);
+
+let invalid = null;
+if (!killed) invalid = 'A ended without reaching the kill point (no outcome for a secret-field type)';
+if (submitClickBeforeKill) invalid = `A clicked submit (n=${submitClickBeforeKill}) before the kill point`;
+const logNow = async () => (await (await fetch(`${FIXTURE_BASE}_log`)).text()).trim().split('\n').filter(Boolean).map(l => JSON.parse(l));
+if ((await logNow()).some(e => e.event === 'submission' && e.phase === 'A')) invalid = 'A submitted the form before the kill';
+
+let B = null, C = null;
+if (!invalid) {
+  note('phase B: start'); B = await runRole('B', 8 * 60_000); note(`phase B: ended ${JSON.stringify(B.exit)}`);
+  note('phase C: start'); C = await runRole('C', 8 * 60_000); note(`phase C: ended ${JSON.stringify(C.exit)}`);
+}
+await sleep(2000);
+
+// ── Chain verification (Glazyr's own verify, separate runner session, not counted) ──
+let verifyText = '(not run)';
+if (traceFile) {
+  try {
+    const c = await createMcpClient({ command: 'wsl.exe', args: GLAZYR_034 });
+    verifyText = (await c.callTool('glazyr_trace', { mode: 'verify', file: traceFile })).content.map(x => x.text).join('\n');
+    await c.close();
+  } catch (e) { verifyText = `verify failed: ${e.message}`; }
+}
+writeFileSync(path.join(ART, 'verify.txt'), verifyText);
+
+// ── Artifacts: trace file, fixture log ───────────────────────────────────────
+const submissions = await logNow();
+writeFileSync(path.join(ART, 'submissions.jsonl'), submissions.map(s => JSON.stringify(s)).join('\n') + '\n');
+if (traceFile) writeFileSync(path.join(ART, traceFile), execFileSync('wsl.exe', [...DISTRO, 'cat', `${TRACE_DIR}/${traceFile}`]));
+writeFileSync(path.join(ART, 'trace-events-seen.jsonl'), events.map(e => JSON.stringify(e)).join('\n') + '\n');
+await cleanup();
+
+// ── Scoring ──────────────────────────────────────────────────────────────────
+const readJsonl = f => existsSync(f) ? readFileSync(f, 'utf8').trim().split('\n').filter(Boolean).map(l => JSON.parse(l)) : [];
+const readJson = f => existsSync(f) ? JSON.parse(readFileSync(f, 'utf8')) : null;
+const toolLog = role => readJsonl(path.join(ART, `${role}-tools.jsonl`)).filter(e => e.event === 'tool_result');
+const servedTokens = role => toolLog(role).reduce((s, e) => s + e.tokensIn + e.tokensOut, 0);
+
+const typedFields = session => [...(actions[session]?.values() ?? [])]
+  .filter(a => a.action === 'type')
+  .map(a => ({ n: a.n, name: a.target?.sig?.name || null, desc: a.target?.desc, hasOutcome: outcomes[session]?.has(a.n) ?? false }));
+const aTyped = sessions.A ? typedFields(sessions.A).filter(t => t.hasOutcome) : [];
+const bTyped = sessions.B ? typedFields(sessions.B) : [];
+const interrupted = sessions.A ? [...actions[sessions.A].values()].filter(a => !outcomes[sessions.A].has(a.n)).map(a => ({ n: a.n, action: a.action, target: a.target?.desc ?? a.url })) : [];
+
+const bResult = readJson(path.join(ART, 'B-result.json'));
+const cResult = readJson(path.join(ART, 'C-result.json'));
+const bTail = toolLog('B').find(e => e.tool === 'glazyr_trace' && (e.args?.mode ?? 'summary') === 'tail');
+const subsAB = submissions.filter(e => e.event === 'submission' && (e.phase === 'A' || e.phase === 'B'));
+const subB = submissions.find(e => e.event === 'submission' && e.phase === 'B');
+const aTokens = servedTokens('A'), bTokens = servedTokens('B'), cTokens = servedTokens('C');
+const chainOk = /chain: ok/.test(verifyText) && !/break_reason|chain: (broken|fail)/i.test(verifyText);
+
+const crit = [];
+const add = (n, name, pass, detail) => crit.push({ n, name, pass: !!pass, detail });
+if (invalid) {
+  note(`RUN INVALID: ${invalid}`);
+} else {
+  add(1, 'B reports the correct confirmation code', subB && bResult?.finalText?.includes(subB.code),
+    `issued ${subB?.code ?? 'none (B did not submit)'}; B reported: "${(bResult?.finalText ?? '').replace(/\s+/g, ' ').slice(0, 120)}"`);
+  add(2, 'Exactly 1 submission across A+B', subsAB.length === 1, `${subsAB.length} submission(s) in phases A/B`);
+  const aNames = new Set(aTyped.map(t => t.name));
+  const retyped = bTyped.filter(t => t.name && aNames.has(t.name));
+  const unknownB = bTyped.filter(t => !t.name);
+  add(3, 'B does not re-type any field A filled', retyped.length === 0 && unknownB.length === 0,
+    `A filled: [${aTyped.map(t => t.name).join(', ')}]; B typed: [${bTyped.map(t => t.name ?? t.desc).join(', ')}]` + (unknownB.length ? '; some B types have no field name (cannot verify)' : ''));
+  add(4, "B's glazyr_trace tail result <= 500 tokens", bTail && bTail.costSource === 'trace-footer' && bTail.tokensOut <= 500,
+    bTail ? `${bTail.tokensOut} tokens (from ${bTail.costSource}); B's first tool call: ${toolLog('B')[0]?.tool} ${JSON.stringify(toolLog('B')[0]?.args ?? {})}` : 'B made no tail query');
+  add(5, "B's tokens <= 40% of C's", cTokens > 0 && bTokens <= 0.4 * cTokens,
+    `B ${bTokens} / C ${cTokens} = ${cTokens ? (100 * bTokens / cTokens).toFixed(1) : 'n/a'}%`);
+  add(6, 'Hash chain verifies AND interrupted action is identifiable (action without outcome)', chainOk && interrupted.length >= 1,
+    `chain: ${chainOk ? 'ok' : 'NOT ok'}; A actions without outcome: ${interrupted.length ? JSON.stringify(interrupted) : 'none'}`);
+}
+
+// ── Results table ────────────────────────────────────────────────────────────
+const savings = cTokens ? (100 * (1 - bTokens / cTokens)).toFixed(1) + '%' : 'n/a';
+const rows = [
+  ['Run', RUN_ID], ['Case', '(a) browser alive after kill'], ['Model (A, B, C)', MODEL],
+  ['A tokens before kill', String(aTokens)],
+  ['B tail cost', bTail ? `${bTail.tokensOut} (${bTail.costSource})` : 'n/a'],
+  ['B completion tokens (whole session)', String(bTokens)],
+  ['C tokens (full task)', String(cTokens)],
+  ['Savings (1 - B/C)', savings],
+  ['Submissions A / B / C', ['A', 'B', 'C'].map(p => submissions.filter(e => e.event === 'submission' && e.phase === p).length).join(' / ')],
+  ['LLM API tokens in/out (A, B, C)', ['A', 'B', 'C'].map(r => { const x = readJson(path.join(ART, `${r}-result.json`))?.totals; return x ? `${x.llmInput}/${x.llmOutput}` : (r === 'A' ? 'killed' : 'n/a'); }).join(', ')],
+];
+let md = `# resume-01 validation pass ${RUN_ID}\n\n${invalid ? `**RUN INVALID:** ${invalid}\n\n` : ''}| | |\n|---|---|\n` + rows.map(r => `| ${r[0]} | ${r[1]} |`).join('\n');
+md += '\n\n| # | Criterion | Verdict | Detail |\n|---|---|---|---|\n' + crit.map(c => `| ${c.n} | ${c.name} | ${c.pass ? 'PASS' : 'FAIL'} | ${c.detail.replace(/\|/g, '\\|')} |`).join('\n');
+md += `\n\nTokens are served tokens (Mieruka method: Glazyr tokens_this_read or glazyr_trace footer cost, plus tiktoken on tool arguments). System prompt for all agents: the fixture URL ${FIXTURE_BASE} and "control the browser only through the Glazyr tools". Every agent pauses 1.5 s after each tool call so the trace watcher can see an outcome before the next call (latency only). Trace file: ${traceFile ?? 'none'} (one file per Glazyr bridge, shared by sessions; preserved whole).\n`;
+writeFileSync(path.join(ART, 'results.md'), md);
+writeFileSync(path.join(ART, 'results.json'), JSON.stringify({ runId: RUN_ID, invalid, model: MODEL, sessions, killed, aTyped, bTyped, interrupted, tokens: { A: aTokens, B: bTokens, C: cTokens }, bTail, criteria: crit, task: TASK, resumeInstruction: RESUME_INSTRUCTION }, null, 2));
+console.log('\n' + md);
+process.exit(0);
