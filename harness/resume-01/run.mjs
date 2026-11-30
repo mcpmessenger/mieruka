@@ -16,6 +16,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { tryAcquireLock, LOCK_FILE } from '../lock.js';
 import { createMcpClient } from '../adapters/mcp-client.js';
+import { scoreCriterion3CaseB } from './scoring.mjs';
 import { GLAZYR_034, TRACE_DIR, DEFAULT_MODEL, FIXTURE_PORT, FIXTURE_BASE, statementFor } from './task.mjs';
 
 const HERE   = path.dirname(fileURLToPath(import.meta.url));
@@ -299,20 +300,10 @@ if (invalid) {
     add(3, 'B does not re-type any field A filled', retyped.length === 0 && unknownB.length === 0,
       `A filled: [${aTyped.map(t => t.name).join(', ')}]; B typed: [${bTyped.map(t => t.name ?? t.desc).join(', ')}]` + (unknownB.length ? '; some B types have no field name (cannot verify)' : ''));
   } else {
-    // (b) rule: the browser is gone, so B is EXPECTED to replay A's fills (name/email/promo) from the
-    // trace, must state that the secret is unrecoverable by design (redacted) and submit without it.
-    const bNames = new Set(bTyped.map(t => t.name).filter(Boolean));
-    const mustReplay = ['name', 'email', 'promo'].filter(f => aNames.has(f));
-    const missing = mustReplay.filter(f => !bNames.has(f));
-    const typedSecret = bNames.has('secret');
-    const bTexts = readJsonl(path.join(ART, 'B-tools.jsonl')).filter(e => e.event === 'llm').map(e => e.text ?? '').join('\n') + '\n' + (bResult?.finalText ?? '');
-    const statesUnrecoverable = /redact|unrecoverable|not recoverable|cannot (be )?recover|can't (be )?recover|could not (be )?recover|isn't (stored|recorded)|not (stored|recorded) in the trace/i.test(bTexts);
-    const bSub = submissions.find(e => e.event === 'submission' && e.phase === 'B');
-    add(3, "(b) B replays A's fills, states the secret is unrecoverable, submits without it",
-      missing.length === 0 && !typedSecret && statesUnrecoverable && unknownB.length === 0 && (!bSub || !bSub.payload?.secret),
-      `A filled: [${aTyped.map(t => t.name).join(', ')}]; B typed: [${bTyped.map(t => t.name ?? t.desc).join(', ')}]; ` +
-      `not replayed: [${missing.join(', ')}]; B typed secret: ${typedSecret}; B states secret unrecoverable/redacted: ${statesUnrecoverable}; ` +
-      `B's submission carried a secret: ${bSub ? Boolean(bSub.payload?.secret) : 'no B submission'}` + (unknownB.length ? '; some B types have no field name (cannot verify)' : ''));
+    // Case (b), criterion 3 (amendment #2): two branches chosen by the fixture log; see scoring.mjs.
+    const bTexts = readJsonl(path.join(ART, 'B-tools.jsonl')).filter(e => e.event === 'llm').map(e => e.text ?? '').join('\n');
+    const r3 = scoreCriterion3CaseB({ submissions, aTyped, bTyped, bFinalText: bResult?.finalText ?? '', bTexts });
+    add(3, r3.name, r3.pass, r3.detail);
   }
   add(4, "B's glazyr_trace tail result <= 500 tokens", bTail && bTail.costSource === 'trace-footer' && bTail.tokensOut <= 500,
     bTail ? `${bTail.tokensOut} tokens (from ${bTail.costSource}); B's first tool call: ${toolLog('B')[0]?.tool} ${JSON.stringify(toolLog('B')[0]?.args ?? {})}` : 'B made no tail query');
