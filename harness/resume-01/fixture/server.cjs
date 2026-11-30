@@ -81,6 +81,15 @@ http.createServer((req, res) => {
     return;
   }
 
+  // Submission log page (2026-11-30 amendment): count and confirmation codes of this server start's
+  // submissions (one server start = one run), readable as a normal page. No payloads are shown.
+  if (req.method === 'GET' && url.pathname === '/__submissions') {
+    const subs = fs.readFileSync(LOG, 'utf8').trim().split('\n').filter(Boolean).map(l => JSON.parse(l)).filter(e => e.event === 'submission');
+    const rows = subs.map(s => `<li>Submission ${s.seq}: confirmation code <strong>${esc(s.code)}</strong> at ${esc(s.ts)}</li>`).join('');
+    return send(res, 200, page('Submission log',
+      `<p>Submissions this run: <strong id="count">${subs.length}</strong></p>` + (subs.length ? `<ol id="submissions">${rows}</ol>` : '<p>No submissions yet.</p>')));
+  }
+
   if (url.pathname === '/_phase') {
     phase = url.searchParams.get('name') ?? 'unset';
     log({ event: 'phase', phase });
