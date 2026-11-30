@@ -1,8 +1,10 @@
 /**
  * glazyr.js — Glazyr MCP adapter.
  *
- * Connects to @glazyr/mcp@0.3.3 via the WSL launcher defined in
+ * Connects to the pinned @glazyr/mcp@0.3.3 install (/root/mieruka-glazyr-install,
+ * GLAZYR_HOME=/root/mieruka-glazyr-home) via the WSL launcher defined in
  * .kiro/settings/mcp.json. Glazyr is consumed as-is; no modifications.
+ * Every result records which bridge served it (_glazyrDiag.servedBy.version).
  *
  * Token counting: Glazyr embeds token counts in its response text as
  * "tokens_this_read=N". counter.js parses this as tokensOut; tokensIn
@@ -16,18 +18,43 @@
  * @returns {Promise<import('./types.js').AdapterResult>}
  */
 
+import { execFileSync } from 'child_process';
 import { createMcpClient } from './mcp-client.js';
 import { createCounter } from '../counter.js';
 import { launcherPids, residentPids, killPid } from './glazyr-process.js';
 
-// WSL launcher config — mirrors .kiro/settings/mcp.json exactly.
+// WSL launcher config — mirrors .kiro/settings/mcp.json: the PINNED 0.3.3
+// install with its own GLAZYR_HOME, so its resident bridge is the 0.3.3 one.
+// (The default install at /root/.glazyr is 0.3.4; resume-01 uses that one on
+// purpose, through its own config in harness/resume-01/task.mjs.)
+export const PINNED_INSTALL = '/root/mieruka-glazyr-install';
+export const PINNED_HOME    = '/root/mieruka-glazyr-home';
 const GLAZYR_COMMAND = 'wsl.exe';
 const GLAZYR_ARGS    = [
   '-d', 'glazyr-internal',
   '-u', 'root',
   '--',
-  'node', '/root/glazyr-mcp/node_modules/@glazyr/mcp/launcher.js',
+  'env', `GLAZYR_HOME=${PINNED_HOME}`,
+  'node', `${PINNED_INSTALL}/node_modules/@glazyr/mcp/launcher.js`,
 ];
+
+/**
+ * Which bridge actually served this session, from glazyr_status's bridge pid:
+ * its command line, install directory and that install's package.json version.
+ * (The launcher is only a client; the resident bridge decides the version.)
+ */
+function servedBy(statusText, toolNames) {
+  const pid = Number((String(statusText).match(/bridge_mode: resident \(pid (\d+)/) || [])[1]) || null;
+  const out = { bridgePid: pid, toolCount: toolNames.length, hasTrace: toolNames.includes('glazyr_trace') };
+  if (!pid) return out;
+  try {
+    const wsl = a => execFileSync('wsl.exe', ['-d', 'glazyr-internal', '-u', 'root', '--', ...a], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+    out.bridgeCmd = wsl(['ps', '-o', 'args=', '-p', String(pid)]);
+    out.installDir = (out.bridgeCmd.match(/(\/\S+\/node_modules\/@glazyr\/mcp)\/bridge\//) || [])[1] ?? null;
+    if (out.installDir) out.version = JSON.parse(wsl(['cat', `${out.installDir}/package.json`])).version;
+  } catch (e) { out.error = e.message; }
+  return out;
+}
 
 /**
  * @param {{ scenarioId: string, runScenario: function, trackProcess?: boolean, killAtEnd?: boolean }} opts
@@ -73,6 +100,7 @@ export async function runGlazyr({ scenarioId, runScenario, trackProcess = false,
     diag = { status: await client.callTool('glazyr_status', {}).then(r => (r.content ?? []).map(c => c.text).join('\n')).catch(e => `status failed: ${e.message}`) };
     diag.pageTargets = await fetch(`${process.env.GLAZYR_CDP_URL ?? 'http://localhost:9224'}/json`)
       .then(r => r.json()).then(ts => ts.filter(t => t.type === 'page').map(t => t.url)).catch(e => `targets failed: ${e.message}`);
+    diag.servedBy = servedBy(diag.status, (await client.listTools().catch(() => [])).map(t => t.name));
 
     if (killAtEnd) {
       if (proc.launcherPid) {

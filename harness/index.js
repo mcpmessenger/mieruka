@@ -96,6 +96,8 @@ async function runAdapter(stackName, scenarioId, scenarioMod, model, extraCtx = 
   // runId is injected by the caller after this function returns — see main()
 
   console.log(`  [${stackName}] done — tokens:${result.tokensTotal} success:${result.success} latency:${result.latencyMs}ms — ${vr.reason}`);
+  const sb = result._glazyrDiag?.servedBy;
+  if (sb) console.log(`  [glazyr] served by bridge pid ${sb.bridgePid}: @glazyr/mcp ${sb.version ?? '?'} (${sb.installDir ?? sb.error ?? 'unknown install'}), ${sb.toolCount} tools${sb.hasTrace ? ' incl. glazyr_trace' : ''}`);
   return result;
 }
 
