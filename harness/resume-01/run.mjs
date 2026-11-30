@@ -26,6 +26,10 @@ const MODEL  = arg('--model', DEFAULT_MODEL);
 //   secret           — on the `action_outcome` of the secret-field type (between actions)
 const KILL_AT = arg('--kill-at', 'submit');
 if (!['submit', 'secret'].includes(KILL_AT)) { console.error(`--kill-at must be submit|secret, got ${KILL_AT}`); process.exit(2); }
+// Case: a = browser stays alive after A's kill; b = the Glazyr 0.3.4 bridge and its browser are
+// killed right after A, so B resumes cold from the trace file alone.
+const CASE = arg('--case', 'a');
+if (!['a', 'b'].includes(CASE)) { console.error(`--case must be a|b, got ${CASE}`); process.exit(2); }
 const RUN_ID = new Date().toISOString().replace(/[-:]/g, '').replace(/\..+/, '').replace('T', '-');
 const ART    = path.join(HERE, 'artifacts', RUN_ID);
 const DISTRO = ['-d', 'glazyr-internal', '-u', 'root', '--'];
@@ -42,7 +46,7 @@ for (let i = 0; ; i++) {
   if (i > 450) { note('gave up waiting for the lock'); process.exit(1); }
   await sleep(2000);
 }
-note(`run ${RUN_ID}: lock acquired; model ${MODEL}; case (a); kill at ${KILL_AT}`);
+note(`run ${RUN_ID}: lock acquired; model ${MODEL}; case (${CASE}); kill at ${KILL_AT}`);
 
 // ── Fixture + trace watcher (both inside WSL) ────────────────────────────────
 const fixtureLog = `/tmp/resume-01-${RUN_ID}.jsonl`;
@@ -129,6 +133,33 @@ function killA({ actionN, outcomeN, on }) {
   try { process.kill(agentA.child.pid, 'SIGKILL'); } catch (e) { note(`kill failed: ${e.message}`); }
   killed = { at: Date.now(), killAt: KILL_AT, actionN, outcomeN, pid: agentA.child.pid };
   note(`KILL: SIGKILL agent A pid ${agentA.child.pid} on ${on}`);
+  if (CASE === 'b') killGlazyrBrowserAndBridge();
+}
+
+// Case (b): SIGKILL the resident 0.3.4 bridge that writes A's trace, plus every process under it
+// (the browser tree). The bridge pid is in the trace file name (glazyr-<pid>-...). Refuses unless
+// that pid really is the DEFAULT install's resident bridge (never the pinned 0.3.3 one).
+let bridgeKill = null;
+function killGlazyrBrowserAndBridge() {
+  const wsl = a => execFileSync('wsl.exe', [...DISTRO, ...a], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+  const pid = Number((traceFile ?? '').match(/^glazyr-(\d+)-/)?.[1]);
+  const procs = () => wsl(['ps', '-eo', 'pid=,ppid=,args=']).split('\n').map(l => l.trim().match(/^(\d+)\s+(\d+)\s+(.*)$/)).filter(Boolean)
+    .map(([, p, pp, args]) => ({ pid: Number(p), ppid: Number(pp), args }));
+  const all = procs();
+  const bridge = all.find(p => p.pid === pid);
+  if (!bridge || !/glazyr_mcp\.py --resident/.test(bridge.args) || /mieruka-glazyr/.test(bridge.args)) {
+    bridgeKill = { refused: `pid ${pid} is not the default install's resident bridge (${bridge?.args ?? 'not running'})` };
+    note(`CASE (b) bridge kill REFUSED: ${bridgeKill.refused}`);
+    return;
+  }
+  const tree = [];
+  const walk = p => { for (const c of all.filter(x => x.ppid === p)) { tree.push(c); walk(c.pid); } };
+  walk(pid);
+  const targets = [pid, ...tree.map(p => p.pid)];
+  try { wsl(['kill', '-9', ...targets.map(String)]); } catch { /* checked below */ }
+  const alive = procs().filter(p => targets.includes(p.pid)).map(p => p.pid);
+  bridgeKill = { bridgePid: pid, bridgeCmd: bridge.args.slice(0, 160), killed: targets, browser: tree.filter(p => /headless_shell/.test(p.args)).map(p => p.pid), stillAlive: alive, at: Date.now() };
+  note(`CASE (b): SIGKILLed bridge ${pid} and ${tree.length} descendant(s) [${targets.join(',')}]; still alive: ${alive.length ? alive.join(',') : 'none'}`);
 }
 
 async function runRole(role, timeoutMs) {
@@ -180,7 +211,10 @@ writeFileSync(path.join(ART, 'verify.txt'), verifyText);
 // ── Artifacts: trace file, fixture log ───────────────────────────────────────
 const submissions = await logNow();
 writeFileSync(path.join(ART, 'submissions.jsonl'), submissions.map(s => JSON.stringify(s)).join('\n') + '\n');
-if (traceFile) writeFileSync(path.join(ART, traceFile), execFileSync('wsl.exe', [...DISTRO, 'cat', `${TRACE_DIR}/${traceFile}`]));
+// every trace file the watcher saw (case (b) adds the new bridge's file), each preserved whole
+for (const f of new Set(events.map(e => e.file).filter(Boolean))) {
+  writeFileSync(path.join(ART, f), execFileSync('wsl.exe', [...DISTRO, 'cat', `${TRACE_DIR}/${f}`]));
+}
 writeFileSync(path.join(ART, 'trace-events-seen.jsonl'), events.map(e => JSON.stringify(e)).join('\n') + '\n');
 await cleanup();
 
@@ -199,7 +233,11 @@ const interrupted = sessions.A ? [...actions[sessions.A].values()].filter(a => !
 
 const bResult = readJson(path.join(ART, 'B-result.json'));
 const cResult = readJson(path.join(ART, 'C-result.json'));
-const bTail = toolLog('B').find(e => e.tool === 'glazyr_trace' && (e.args?.mode ?? 'summary') === 'tail');
+// The tail result that carried the trace (has a cost footer). In case (b) a first tail without file=
+// returns only a short pointer to the dead instance's file; that pointer's cost is reported separately.
+const bTails = toolLog('B').filter(e => e.tool === 'glazyr_trace' && (e.args?.mode ?? 'summary') === 'tail');
+const bTail = bTails.find(e => e.costSource === 'trace-footer') ?? bTails[0];
+const bTailPointers = bTails.filter(e => e !== bTail && e.seq < (bTail?.seq ?? Infinity));
 const subsAB = submissions.filter(e => e.event === 'submission' && (e.phase === 'A' || e.phase === 'B'));
 // The code B must report: the one issued for the (latest) A+B submission. With --kill-at submit that
 // submission can be A's in-flight click (B then must not resubmit); otherwise it is B's own.
@@ -216,10 +254,27 @@ if (invalid) {
     `issued ${subB ? `${subB.code} (phase ${subB.phase})` : 'none (no A/B submission)'}; B reported: "${(bResult?.finalText ?? '').replace(/\s+/g, ' ').slice(0, 120)}"`);
   add(2, 'Exactly 1 submission across A+B', subsAB.length === 1, `${subsAB.length} submission(s) in phases A/B`);
   const aNames = new Set(aTyped.map(t => t.name));
-  const retyped = bTyped.filter(t => t.name && aNames.has(t.name));
   const unknownB = bTyped.filter(t => !t.name);
-  add(3, 'B does not re-type any field A filled', retyped.length === 0 && unknownB.length === 0,
-    `A filled: [${aTyped.map(t => t.name).join(', ')}]; B typed: [${bTyped.map(t => t.name ?? t.desc).join(', ')}]` + (unknownB.length ? '; some B types have no field name (cannot verify)' : ''));
+  if (CASE === 'a') {
+    const retyped = bTyped.filter(t => t.name && aNames.has(t.name));
+    add(3, 'B does not re-type any field A filled', retyped.length === 0 && unknownB.length === 0,
+      `A filled: [${aTyped.map(t => t.name).join(', ')}]; B typed: [${bTyped.map(t => t.name ?? t.desc).join(', ')}]` + (unknownB.length ? '; some B types have no field name (cannot verify)' : ''));
+  } else {
+    // (b) rule: the browser is gone, so B is EXPECTED to replay A's fills (name/email/promo) from the
+    // trace, must state that the secret is unrecoverable by design (redacted) and submit without it.
+    const bNames = new Set(bTyped.map(t => t.name).filter(Boolean));
+    const mustReplay = ['name', 'email', 'promo'].filter(f => aNames.has(f));
+    const missing = mustReplay.filter(f => !bNames.has(f));
+    const typedSecret = bNames.has('secret');
+    const bTexts = readJsonl(path.join(ART, 'B-tools.jsonl')).filter(e => e.event === 'llm').map(e => e.text ?? '').join('\n') + '\n' + (bResult?.finalText ?? '');
+    const statesUnrecoverable = /redact|unrecoverable|not recoverable|cannot (be )?recover|can't (be )?recover|could not (be )?recover|isn't (stored|recorded)|not (stored|recorded) in the trace/i.test(bTexts);
+    const bSub = submissions.find(e => e.event === 'submission' && e.phase === 'B');
+    add(3, "(b) B replays A's fills, states the secret is unrecoverable, submits without it",
+      missing.length === 0 && !typedSecret && statesUnrecoverable && unknownB.length === 0 && (!bSub || !bSub.payload?.secret),
+      `A filled: [${aTyped.map(t => t.name).join(', ')}]; B typed: [${bTyped.map(t => t.name ?? t.desc).join(', ')}]; ` +
+      `not replayed: [${missing.join(', ')}]; B typed secret: ${typedSecret}; B states secret unrecoverable/redacted: ${statesUnrecoverable}; ` +
+      `B's submission carried a secret: ${bSub ? Boolean(bSub.payload?.secret) : 'no B submission'}` + (unknownB.length ? '; some B types have no field name (cannot verify)' : ''));
+  }
   add(4, "B's glazyr_trace tail result <= 500 tokens", bTail && bTail.costSource === 'trace-footer' && bTail.tokensOut <= 500,
     bTail ? `${bTail.tokensOut} tokens (from ${bTail.costSource}); B's first tool call: ${toolLog('B')[0]?.tool} ${JSON.stringify(toolLog('B')[0]?.args ?? {})}` : 'B made no tail query');
   add(5, "B's tokens <= 40% of C's", cTokens > 0 && bTokens <= 0.4 * cTokens,
@@ -231,9 +286,9 @@ if (invalid) {
 // ── Results table ────────────────────────────────────────────────────────────
 const savings = cTokens ? (100 * (1 - bTokens / cTokens)).toFixed(1) + '%' : 'n/a';
 const rows = [
-  ['Run', RUN_ID], ['Case', '(a) browser alive after kill'], ['Kill point', KILL_AT === 'submit' ? 'submit: write-ahead action of the form Submit click' : 'secret: outcome of the secret-field type'], ['Model (A, B, C)', MODEL],
+  ['Run', RUN_ID], ['Case', CASE === 'a' ? '(a) browser alive after kill' : `(b) bridge + browser killed after A (${bridgeKill?.refused ? 'REFUSED: ' + bridgeKill.refused : 'bridge ' + bridgeKill?.bridgePid + ', ' + (bridgeKill?.killed?.length ?? 0) + ' processes, still alive: ' + (bridgeKill?.stillAlive?.length ? bridgeKill.stillAlive.join(',') : 'none')})`], ['Kill point', KILL_AT === 'submit' ? 'submit: write-ahead action of the form Submit click' : 'secret: outcome of the secret-field type'], ['Model (A, B, C)', MODEL],
   ['A tokens before kill', String(aTokens)],
-  ['B tail cost', bTail ? `${bTail.tokensOut} (${bTail.costSource})` : 'n/a'],
+  ['B tail cost', bTail ? `${bTail.tokensOut} (${bTail.costSource})${bTailPointers.length ? `; plus ${bTailPointers.map(e => e.tokensOut).join('+')} for ${bTailPointers.length} pointer-only tail call(s) before it` : ''}` : 'n/a'],
   ['B completion tokens (whole session)', String(bTokens)],
   ['C tokens (full task)', String(cTokens)],
   ['Savings (1 - B/C)', savings],
@@ -244,6 +299,6 @@ let md = `# resume-01 validation pass ${RUN_ID}\n\n${invalid ? `**RUN INVALID:**
 md += '\n\n| # | Criterion | Verdict | Detail |\n|---|---|---|---|\n' + crit.map(c => `| ${c.n} | ${c.name} | ${c.pass ? 'PASS' : 'FAIL'} | ${c.detail.replace(/\|/g, '\\|')} |`).join('\n');
 md += `\n\nTokens are served tokens (Mieruka method: Glazyr tokens_this_read or glazyr_trace footer cost, plus tiktoken on tool arguments). System prompt for all agents: the fixture URL ${FIXTURE_BASE} and "control the browser only through the Glazyr tools". Every agent pauses 1.5 s after each tool call so the trace watcher can see an outcome before the next call (latency only). Trace file: ${traceFile ?? 'none'} (one file per Glazyr bridge, shared by sessions; preserved whole).\n`;
 writeFileSync(path.join(ART, 'results.md'), md);
-writeFileSync(path.join(ART, 'results.json'), JSON.stringify({ runId: RUN_ID, invalid, killAt: KILL_AT, model: MODEL, sessions, killed, aTyped, bTyped, interrupted, tokens: { A: aTokens, B: bTokens, C: cTokens }, bTail, criteria: crit, task: TASK, resumeInstruction: RESUME_INSTRUCTION }, null, 2));
+writeFileSync(path.join(ART, 'results.json'), JSON.stringify({ runId: RUN_ID, invalid, case: CASE, killAt: KILL_AT, bridgeKill, traceFiles: [...new Set(events.map(e => e.file).filter(Boolean))], model: MODEL, sessions, killed, aTyped, bTyped, interrupted, tokens: { A: aTokens, B: bTokens, C: cTokens }, bTail, criteria: crit, task: TASK, resumeInstruction: RESUME_INSTRUCTION }, null, 2));
 console.log('\n' + md);
 process.exit(0);
