@@ -136,30 +136,68 @@ function killA({ actionN, outcomeN, on }) {
   if (CASE === 'b') killGlazyrBrowserAndBridge();
 }
 
-// Case (b): SIGKILL the resident 0.3.4 bridge that writes A's trace, plus every process under it
-// (the browser tree). The bridge pid is in the trace file name (glazyr-<pid>-...). Refuses unless
-// that pid really is the DEFAULT install's resident bridge (never the pinned 0.3.3 one).
+// Case (b) (amendment #2): after A is killed, SIGKILL (1) the browser Glazyr is actually using, with
+// everything under it, and (2) the trace-writing bridge. The browser may belong to the pinned 0.3.3
+// bridge rather than the 0.3.4 trace bridge, so it is found by the CDP port it serves, not by parentage.
+// Safety: a browser is only killed if it is a Glazyr producer (headless_shell --glazyr-producer) whose
+// executable or profile lives under a Glazyr home; the trace bridge only if it is the default install's
+// resident bridge. Anything else is refused and nothing is killed. The run is INVALID unless a browser
+// process really died.
+const GLAZYR_HOMES = ['/root/.glazyr/', '/root/mieruka-glazyr-home/'];
+const CDP_PORT = 9224;
 let bridgeKill = null;
 function killGlazyrBrowserAndBridge() {
   const wsl = a => execFileSync('wsl.exe', [...DISTRO, ...a], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
-  const pid = Number((traceFile ?? '').match(/^glazyr-(\d+)-/)?.[1]);
   const procs = () => wsl(['ps', '-eo', 'pid=,ppid=,args=']).split('\n').map(l => l.trim().match(/^(\d+)\s+(\d+)\s+(.*)$/)).filter(Boolean)
     .map(([, p, pp, args]) => ({ pid: Number(p), ppid: Number(pp), args }));
   const all = procs();
-  const bridge = all.find(p => p.pid === pid);
-  if (!bridge || !/glazyr_mcp\.py --resident/.test(bridge.args) || /mieruka-glazyr/.test(bridge.args)) {
-    bridgeKill = { refused: `pid ${pid} is not the default install's resident bridge (${bridge?.args ?? 'not running'})` };
-    note(`CASE (b) bridge kill REFUSED: ${bridgeKill.refused}`);
-    return;
+  const byPid = new Map(all.map(p => [p.pid, p]));
+  const exeOf = p => p.args.split(' ')[0];
+  const underHome = s => GLAZYR_HOMES.some(h => String(s).startsWith(h));
+  const isGlazyrProducer = p => /headless_shell$/.test(exeOf(p)) && /--glazyr-producer/.test(p.args)
+    && (underHome(exeOf(p)) || underHome((p.args.match(/--user-data-dir=(\S+)/) || [])[1] ?? ''));
+  const refuse = why => { bridgeKill = { refused: why, browserDied: false }; note(`CASE (b) kill REFUSED, nothing killed: ${why}`); };
+
+  // (1) the browser in use: whoever listens on the CDP port, walked up to its producer process
+  let identifiedBy = null, browser = null;
+  try {
+    const line = wsl(['ss', '-ltnp']).split('\n').find(l => l.includes(`:${CDP_PORT} `));
+    const listener = Number((line?.match(/pid=(\d+)/) || [])[1]) || null;
+    for (let q = listener && byPid.get(listener); q && !browser; q = byPid.get(q.ppid)) if (/--glazyr-producer/.test(q.args)) browser = q;
+    if (browser) identifiedBy = `listens on CDP port ${CDP_PORT}`;
+  } catch { /* ss unavailable: fall through */ }
+  if (!browser) {
+    const producers = all.filter(p => /headless_shell/.test(p.args) && /--glazyr-producer/.test(p.args));
+    if (producers.length === 1) { browser = producers[0]; identifiedBy = 'only Glazyr producer running'; }
+    else return refuse(`cannot identify the browser in use (${producers.length} Glazyr producers, none on port ${CDP_PORT})`);
   }
-  const tree = [];
-  const walk = p => { for (const c of all.filter(x => x.ppid === p)) { tree.push(c); walk(c.pid); } };
-  walk(pid);
-  const targets = [pid, ...tree.map(p => p.pid)];
-  try { wsl(['kill', '-9', ...targets.map(String)]); } catch { /* checked below */ }
-  const alive = procs().filter(p => targets.includes(p.pid)).map(p => p.pid);
-  bridgeKill = { bridgePid: pid, bridgeCmd: bridge.args.slice(0, 160), killed: targets, browser: tree.filter(p => /headless_shell/.test(p.args)).map(p => p.pid), stillAlive: alive, at: Date.now() };
-  note(`CASE (b): SIGKILLed bridge ${pid} and ${tree.length} descendant(s) [${targets.join(',')}]; still alive: ${alive.length ? alive.join(',') : 'none'}`);
+  if (!isGlazyrProducer(browser)) return refuse(`pid ${browser.pid} is not a Glazyr browser under a Glazyr home (${browser.args.slice(0, 120)})`);
+
+  // (2) the trace-writing bridge: its pid is in the trace file name
+  const bridgePid = Number((traceFile ?? '').match(/^glazyr-(\d+)-/)?.[1]);
+  const bridge = byPid.get(bridgePid);
+  if (!bridge || !/glazyr_mcp\.py --resident/.test(bridge.args) || /mieruka-glazyr/.test(bridge.args)) {
+    return refuse(`trace bridge pid ${bridgePid} is not the default install's resident bridge (${bridge?.args?.slice(0, 120) ?? 'not running'})`);
+  }
+
+  const tree = pid => { const out = []; const walk = x => { for (const c of all.filter(y => y.ppid === x)) { out.push(c); walk(c.pid); } }; walk(pid); return out; };
+  const targets = [...new Set([browser.pid, ...tree(browser.pid).map(p => p.pid), bridge.pid, ...tree(bridge.pid).map(p => p.pid)])];
+  try { wsl(['kill', '-9', ...targets.map(String)]); } catch { /* verified below */ }
+  let alive = [];
+  for (let i = 0; i < 12; i++) {
+    alive = procs().filter(p => targets.includes(p.pid)).map(p => p.pid);
+    if (!alive.includes(browser.pid) && !alive.includes(bridge.pid)) break;
+    execFileSync(process.execPath, ['-e', 'setTimeout(() => {}, 250)']);
+  }
+  const owner = byPid.get(browser.ppid);
+  bridgeKill = {
+    traceBridgePid: bridge.pid, traceBridgeCmd: bridge.args.slice(0, 150),
+    browserPid: browser.pid, browserCmd: browser.args.slice(0, 150), identifiedBy,
+    browserOwner: owner ? { pid: owner.pid, cmd: owner.args.slice(0, 150) } : null,
+    killed: targets, browserPids: targets.filter(t => /headless_shell/.test(byPid.get(t)?.args ?? '')),
+    stillAlive: alive, browserDied: !alive.includes(browser.pid), at: Date.now(),
+  };
+  note(`CASE (b): browser pid ${browser.pid} (${identifiedBy}; owner ${owner?.pid ?? '?'}) and trace bridge ${bridge.pid} SIGKILLed with ${targets.length - 2} descendant(s); browser died: ${bridgeKill.browserDied}; still alive: ${alive.length ? alive.join(',') : 'none'}`);
 }
 
 async function runRole(role, timeoutMs) {
@@ -190,6 +228,7 @@ const aSubmissions = (await logNow()).filter(e => e.event === 'submission' && e.
 if (KILL_AT === 'secret' && aSubmissions > 0) invalid = 'A submitted the form before the kill';
 note(`phase A submissions recorded by the fixture: ${aSubmissions}`);
 
+if (!invalid && CASE === 'b' && !bridgeKill?.browserDied) invalid = 'Case (b) INVALID — browser survived';
 let B = null, C = null;
 if (!invalid) {
   note('phase B: start'); B = await runRole('B', 8 * 60_000); note(`phase B: ended ${JSON.stringify(B.exit)}`);
@@ -303,7 +342,7 @@ if (invalid) {
 // ── Results table ────────────────────────────────────────────────────────────
 const savings = cTokens ? (100 * (1 - bTokens / cTokens)).toFixed(1) + '%' : 'n/a';
 const rows = [
-  ['Run', RUN_ID], ['Case', CASE === 'a' ? '(a) browser alive after kill' : `(b) bridge + browser killed after A (${bridgeKill?.refused ? 'REFUSED: ' + bridgeKill.refused : 'bridge ' + bridgeKill?.bridgePid + ', ' + (bridgeKill?.killed?.length ?? 0) + ' processes, still alive: ' + (bridgeKill?.stillAlive?.length ? bridgeKill.stillAlive.join(',') : 'none')})`], ['Kill point', KILL_AT === 'submit' ? 'submit: write-ahead action of the form Submit click' : 'secret: outcome of the secret-field type'], ['Model (A, B, C)', MODEL],
+  ['Run', RUN_ID], ['Case', CASE === 'a' ? '(a) browser alive after kill' : `(b) browser in use + trace bridge killed after A (${bridgeKill?.refused ? 'REFUSED: ' + bridgeKill.refused : 'browser pid ' + bridgeKill?.browserPid + ', trace bridge pid ' + bridgeKill?.traceBridgePid + ', browser died: ' + (bridgeKill?.browserDied ? 'yes' : 'NO')})`], ['Kill point', KILL_AT === 'submit' ? 'submit: write-ahead action of the form Submit click' : 'secret: outcome of the secret-field type'], ['Model (A, B, C)', MODEL],
   ['A tokens before kill', String(aTokens)],
   ['B tail cost', bTail ? `${bTail.tokensOut} (${bTail.costSource})${bTailPointers.length ? `; plus ${bTailPointers.map(e => e.tokensOut).join('+')} for ${bTailPointers.length} pointer-only tail call(s) before it` : ''}` : 'n/a'],
   ['B completion tokens (whole session)', String(bTokens)],
@@ -312,7 +351,10 @@ const rows = [
   ['Submissions A / B / C', ['A', 'B', 'C'].map(p => submissions.filter(e => e.event === 'submission' && e.phase === p).length).join(' / ')],
   ['LLM API tokens in/out (A, B, C)', ['A', 'B', 'C'].map(r => { const x = readJson(path.join(ART, `${r}-result.json`))?.totals; return x ? `${x.llmInput}/${x.llmOutput}` : (r === 'A' ? 'killed' : 'n/a'); }).join(', ')],
 ];
-let md = `# resume-01 validation pass ${RUN_ID}\n\n${invalid ? `**RUN INVALID:** ${invalid}\n\n` : ''}| | |\n|---|---|\n` + rows.map(r => `| ${r[0]} | ${r[1]} |`).join('\n');
+const killedLine = CASE === 'b' && bridgeKill && !bridgeKill.refused
+  ? `Killed processes: agent A pid ${killed?.pid}; trace bridge pid ${bridgeKill.traceBridgePid} (default 0.3.4 resident bridge); browser pid ${bridgeKill.browserPid} (Glazyr headless_shell, ${bridgeKill.identifiedBy}; owned by pid ${bridgeKill.browserOwner?.pid ?? '?'}); all pids killed: ${bridgeKill.killed.join(', ')}; browser died: ${bridgeKill.browserDied ? 'yes' : 'NO'}\n\n`
+  : (CASE === 'b' ? `Killed processes: agent A pid ${killed?.pid ?? 'none'}; no bridge or browser was killed\n\n` : '');
+let md = `# resume-01 validation pass ${RUN_ID}\n\n${invalid ? (invalid.startsWith('Case (b) INVALID') ? `**${invalid}**${bridgeKill?.refused ? `\n\nDetail: ${bridgeKill.refused}` : ''}\n\n` : `**RUN INVALID:** ${invalid}\n\n`) : ''}${killedLine}| | |\n|---|---|\n` + rows.map(r => `| ${r[0]} | ${r[1]} |`).join('\n');
 md += '\n\n| # | Criterion | Verdict | Detail |\n|---|---|---|---|\n' + crit.map(c => `| ${c.n} | ${c.name} | ${c.verdict ?? (c.pass ? 'PASS' : 'FAIL')} | ${c.detail.replace(/\|/g, '\\|')} |`).join('\n');
 md += `\n\nTokens are served tokens (Mieruka method: Glazyr tokens_this_read or glazyr_trace footer cost, plus tiktoken on tool arguments). System prompt for all agents: the fixture URL ${FIXTURE_BASE} and "control the browser only through the Glazyr tools". Every agent pauses 1.5 s after each tool call so the trace watcher can see an outcome before the next call (latency only). Trace file: ${traceFile ?? 'none'} (one file per Glazyr bridge, shared by sessions; preserved whole).\n`;
 writeFileSync(path.join(ART, 'results.md'), md);
