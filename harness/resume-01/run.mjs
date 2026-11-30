@@ -16,7 +16,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { tryAcquireLock, LOCK_FILE } from '../lock.js';
 import { createMcpClient } from '../adapters/mcp-client.js';
-import { GLAZYR_034, TRACE_DIR, DEFAULT_MODEL, FIXTURE_PORT, FIXTURE_BASE, TASK, RESUME_INSTRUCTION } from './task.mjs';
+import { GLAZYR_034, TRACE_DIR, DEFAULT_MODEL, FIXTURE_PORT, FIXTURE_BASE, statementFor } from './task.mjs';
 
 const HERE   = path.dirname(fileURLToPath(import.meta.url));
 const arg    = (n, d) => { const i = process.argv.indexOf(n); return i !== -1 ? process.argv[i + 1] : d; };
@@ -78,7 +78,7 @@ const phase = name => fetch(`${FIXTURE_BASE}_phase?name=${name}`).then(r => r.te
 
 // ── Agents ───────────────────────────────────────────────────────────────────
 function spawnAgent(role) {
-  const child = spawn(process.execPath, [path.join(HERE, 'agent.mjs'), '--role', role, '--model', MODEL,
+  const child = spawn(process.execPath, [path.join(HERE, 'agent.mjs'), '--role', role, '--case', CASE, '--model', MODEL,
     '--log', path.join(ART, `${role}-tools.jsonl`), '--out', path.join(ART, `${role}-result.json`)],
     { stdio: ['ignore', 'pipe', 'pipe'], env: process.env });
   child.stdout.on('data', d => appendFileSync(path.join(ART, `${role}-stdio.log`), d));
@@ -299,6 +299,6 @@ let md = `# resume-01 validation pass ${RUN_ID}\n\n${invalid ? `**RUN INVALID:**
 md += '\n\n| # | Criterion | Verdict | Detail |\n|---|---|---|---|\n' + crit.map(c => `| ${c.n} | ${c.name} | ${c.pass ? 'PASS' : 'FAIL'} | ${c.detail.replace(/\|/g, '\\|')} |`).join('\n');
 md += `\n\nTokens are served tokens (Mieruka method: Glazyr tokens_this_read or glazyr_trace footer cost, plus tiktoken on tool arguments). System prompt for all agents: the fixture URL ${FIXTURE_BASE} and "control the browser only through the Glazyr tools". Every agent pauses 1.5 s after each tool call so the trace watcher can see an outcome before the next call (latency only). Trace file: ${traceFile ?? 'none'} (one file per Glazyr bridge, shared by sessions; preserved whole).\n`;
 writeFileSync(path.join(ART, 'results.md'), md);
-writeFileSync(path.join(ART, 'results.json'), JSON.stringify({ runId: RUN_ID, invalid, case: CASE, killAt: KILL_AT, bridgeKill, traceFiles: [...new Set(events.map(e => e.file).filter(Boolean))], model: MODEL, sessions, killed, aTyped, bTyped, interrupted, tokens: { A: aTokens, B: bTokens, C: cTokens }, bTail, criteria: crit, task: TASK, resumeInstruction: RESUME_INSTRUCTION }, null, 2));
+writeFileSync(path.join(ART, 'results.json'), JSON.stringify({ runId: RUN_ID, invalid, case: CASE, killAt: KILL_AT, bridgeKill, traceFiles: [...new Set(events.map(e => e.file).filter(Boolean))], model: MODEL, sessions, killed, aTyped, bTyped, interrupted, tokens: { A: aTokens, B: bTokens, C: cTokens }, bTail, criteria: crit, statements: { A: statementFor('A', CASE), B: statementFor('B', CASE), C: statementFor('C', CASE) } }, null, 2));
 console.log('\n' + md);
 process.exit(0);

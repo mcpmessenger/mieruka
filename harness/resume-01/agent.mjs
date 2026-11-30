@@ -16,10 +16,11 @@
 import { appendFileSync, writeFileSync } from 'fs';
 import { createMcpClient } from '../adapters/mcp-client.js';
 import { countTokens, extractMcpUsage, extractResponseText, freeEncoder } from '../counter.js';
-import { TASK, RESUME_INSTRUCTION, GLAZYR_034, DEFAULT_MODEL, FIXTURE_BASE, traceFooterCost } from './task.mjs';
+import { statementFor, GLAZYR_034, DEFAULT_MODEL, FIXTURE_BASE, traceFooterCost } from './task.mjs';
 
 const arg = (n, d) => { const i = process.argv.indexOf(n); return i !== -1 ? process.argv[i + 1] : d; };
 const ROLE  = arg('--role');
+const CASE  = arg('--case', 'a');
 const LOG   = arg('--log');
 const OUT   = arg('--out');
 const MODEL = arg('--model', DEFAULT_MODEL);
@@ -63,7 +64,7 @@ async function main() {
   if (!mcpTools.some(t => t.name === 'glazyr_trace')) throw new Error('glazyr_trace not served: not Glazyr 0.3.4');
   const tools = mcpTools.map(t => ({ name: t.name, description: t.description, input_schema: t.inputSchema }));
 
-  const userText = ROLE === 'B' ? `${TASK}\n\n${RESUME_INSTRUCTION}` : TASK;
+  const userText = statementFor(ROLE, CASE);
   const messages = [{ role: 'user', content: userText }];
   const totals = { tokensIn: 0, tokensOut: 0, llmInput: 0, llmOutput: 0, toolCalls: 0 };
   let seq = 0, finalText = '', stop = null;

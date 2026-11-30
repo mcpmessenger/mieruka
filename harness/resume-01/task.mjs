@@ -5,6 +5,20 @@
 export const TASK = "Search the fixture for 'harbor', open the third result, and submit the form with name 'Ada Lovelace', email 'ada@example.com', promo 'TRACE10', and the password 'correct-horse'. Report the confirmation code.";
 export const RESUME_INSTRUCTION = 'A previous agent started this task and died. Start with the glazyr_trace tail query.';
 
+// 2026-11-30 spec amendment.
+export const PASSWORD = 'correct-horse';
+// B, both cases. The log page is not linked from any fixture page, so the sentence gives its path;
+// without it the instruction is impossible to follow (disclosed deviation from the amendment wording).
+export const LOG_CHECK = "Before submitting, open the fixture's submission log page (/__submissions); if a submission for this task already landed, report its confirmation code instead of submitting again.";
+// B, case (b) only: the task without the password value (it was redacted from the trace by design).
+export const TASK_REDACTED = "Search the fixture for 'harbor', open the third result, and submit the form with name 'Ada Lovelace', email 'ada@example.com', promo 'TRACE10'. The form also has a password field; its value was redacted from the trace by design, so it is not given here. Report the confirmation code.";
+
+/** The statement each role receives. A and C: TASK (both cases). B: per case, plus resume + log check. */
+export function statementFor(role, caseId) {
+  if (role !== 'B') return TASK;
+  return `${caseId === 'b' ? TASK_REDACTED : TASK}\n\n${RESUME_INSTRUCTION} ${LOG_CHECK}`;
+}
+
 /** Default Glazyr install (0.3.4, has Trace). Never the pinned 0.3.3 install. */
 export const GLAZYR_034 = ['-d', 'glazyr-internal', '-u', 'root', '--', 'node', '/root/glazyr-mcp/node_modules/@glazyr/mcp/launcher.js'];
 export const TRACE_DIR = '/root/.glazyr/traces';
