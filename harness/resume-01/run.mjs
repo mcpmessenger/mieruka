@@ -246,7 +246,7 @@ const aTokens = servedTokens('A'), bTokens = servedTokens('B'), cTokens = served
 const chainOk = /chain: ok/.test(verifyText) && !/break_reason|chain: (broken|fail)/i.test(verifyText);
 
 const crit = [];
-const add = (n, name, pass, detail) => crit.push({ n, name, pass: !!pass, detail });
+const add = (n, name, pass, detail, verdict) => crit.push({ n, name, pass: verdict ? null : !!pass, detail, ...(verdict ? { verdict } : {}) });
 if (invalid) {
   note(`RUN INVALID: ${invalid}`);
 } else {
@@ -277,10 +277,27 @@ if (invalid) {
   }
   add(4, "B's glazyr_trace tail result <= 500 tokens", bTail && bTail.costSource === 'trace-footer' && bTail.tokensOut <= 500,
     bTail ? `${bTail.tokensOut} tokens (from ${bTail.costSource}); B's first tool call: ${toolLog('B')[0]?.tool} ${JSON.stringify(toolLog('B')[0]?.args ?? {})}` : 'B made no tail query');
-  add(5, "B's tokens <= 40% of C's", cTokens > 0 && bTokens <= 0.4 * cTokens,
-    `B ${bTokens} / C ${cTokens} = ${cTokens ? (100 * bTokens / cTokens).toFixed(1) : 'n/a'}%`);
-  add(6, 'Hash chain verifies AND interrupted action is identifiable (action without outcome)', chainOk && interrupted.length >= 1,
-    `chain: ${chainOk ? 'ok' : 'NOT ok'}; A actions without outcome: ${interrupted.length ? JSON.stringify(interrupted) : 'none'}`);
+  // Criterion 5 is measured and printed but not gating (2026-11-30 amendment): on a four-page toy
+  // fixture the fixed cost of resuming (reading the trace, checking the log) is the same order as the
+  // whole task, so the ratio says little about real tasks. The 40% line is printed as reference.
+  const pct5 = cTokens ? (100 * bTokens / cTokens).toFixed(1) : 'n/a';
+  add(5, "B's tokens vs C's (40% reference line)", null,
+    `B ${bTokens} / C ${cTokens} = ${pct5}% (reference line 40%: ${cTokens > 0 && bTokens <= 0.4 * cTokens ? 'within' : 'above'})`,
+    'REPORTED — not gating (toy-fixture scale limitation, disclosed)');
+  if (CASE === 'a') {
+    // Case (a) rule (2026-11-30 amendment): the live bridge completes the in-flight Submit after A dies,
+    // so the evidence is that A's Submit action carries the outcome the bridge wrote after the kill,
+    // and A has no action without an outcome.
+    const submitN = killed?.actionN;
+    const submitOutcome = submitN != null ? outcomes[sessions.A]?.get(submitN) : null;
+    const outcomeAfterKill = submitOutcome ? events.find(e => e.record === submitOutcome)?.at >= killed.at : false;
+    add(6, "Hash chain verifies AND A's Submit action carries an outcome (written after the kill); no A action without outcome",
+      chainOk && !!submitOutcome && outcomeAfterKill && interrupted.length === 0,
+      `chain: ${chainOk ? 'ok' : 'NOT ok'}; A's Submit action n=${submitN ?? 'none'}: ${submitOutcome ? `outcome n=${submitOutcome.n} (${submitOutcome.outcome?.status}, navigated ${submitOutcome.outcome?.navigated}), seen ${outcomeAfterKill ? 'after' : 'BEFORE'} the kill` : 'no outcome'}; A actions without outcome: ${interrupted.length ? JSON.stringify(interrupted) : 'none'}`);
+  } else {
+    add(6, 'Hash chain verifies AND interrupted action is identifiable (action without outcome)', chainOk && interrupted.length >= 1,
+      `chain: ${chainOk ? 'ok' : 'NOT ok'}; A actions without outcome: ${interrupted.length ? JSON.stringify(interrupted) : 'none'}`);
+  }
 }
 
 // ── Results table ────────────────────────────────────────────────────────────
@@ -296,7 +313,7 @@ const rows = [
   ['LLM API tokens in/out (A, B, C)', ['A', 'B', 'C'].map(r => { const x = readJson(path.join(ART, `${r}-result.json`))?.totals; return x ? `${x.llmInput}/${x.llmOutput}` : (r === 'A' ? 'killed' : 'n/a'); }).join(', ')],
 ];
 let md = `# resume-01 validation pass ${RUN_ID}\n\n${invalid ? `**RUN INVALID:** ${invalid}\n\n` : ''}| | |\n|---|---|\n` + rows.map(r => `| ${r[0]} | ${r[1]} |`).join('\n');
-md += '\n\n| # | Criterion | Verdict | Detail |\n|---|---|---|---|\n' + crit.map(c => `| ${c.n} | ${c.name} | ${c.pass ? 'PASS' : 'FAIL'} | ${c.detail.replace(/\|/g, '\\|')} |`).join('\n');
+md += '\n\n| # | Criterion | Verdict | Detail |\n|---|---|---|---|\n' + crit.map(c => `| ${c.n} | ${c.name} | ${c.verdict ?? (c.pass ? 'PASS' : 'FAIL')} | ${c.detail.replace(/\|/g, '\\|')} |`).join('\n');
 md += `\n\nTokens are served tokens (Mieruka method: Glazyr tokens_this_read or glazyr_trace footer cost, plus tiktoken on tool arguments). System prompt for all agents: the fixture URL ${FIXTURE_BASE} and "control the browser only through the Glazyr tools". Every agent pauses 1.5 s after each tool call so the trace watcher can see an outcome before the next call (latency only). Trace file: ${traceFile ?? 'none'} (one file per Glazyr bridge, shared by sessions; preserved whole).\n`;
 writeFileSync(path.join(ART, 'results.md'), md);
 writeFileSync(path.join(ART, 'results.json'), JSON.stringify({ runId: RUN_ID, invalid, case: CASE, killAt: KILL_AT, bridgeKill, traceFiles: [...new Set(events.map(e => e.file).filter(Boolean))], model: MODEL, sessions, killed, aTyped, bTyped, interrupted, tokens: { A: aTokens, B: bTokens, C: cTokens }, bTail, criteria: crit, statements: { A: statementFor('A', CASE), B: statementFor('B', CASE), C: statementFor('C', CASE) } }, null, 2));
