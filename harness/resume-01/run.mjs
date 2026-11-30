@@ -21,6 +21,11 @@ import { GLAZYR_034, TRACE_DIR, DEFAULT_MODEL, FIXTURE_PORT, FIXTURE_BASE, TASK,
 const HERE   = path.dirname(fileURLToPath(import.meta.url));
 const arg    = (n, d) => { const i = process.argv.indexOf(n); return i !== -1 ? process.argv[i + 1] : d; };
 const MODEL  = arg('--model', DEFAULT_MODEL);
+// Kill point for Agent A (amends the resume-proof kill protocol):
+//   submit (default) — on the write-ahead `action` record of the form's Submit click, before its outcome
+//   secret           — on the `action_outcome` of the secret-field type (between actions)
+const KILL_AT = arg('--kill-at', 'submit');
+if (!['submit', 'secret'].includes(KILL_AT)) { console.error(`--kill-at must be submit|secret, got ${KILL_AT}`); process.exit(2); }
 const RUN_ID = new Date().toISOString().replace(/[-:]/g, '').replace(/\..+/, '').replace('T', '-');
 const ART    = path.join(HERE, 'artifacts', RUN_ID);
 const DISTRO = ['-d', 'glazyr-internal', '-u', 'root', '--'];
@@ -37,7 +42,7 @@ for (let i = 0; ; i++) {
   if (i > 450) { note('gave up waiting for the lock'); process.exit(1); }
   await sleep(2000);
 }
-note(`run ${RUN_ID}: lock acquired; model ${MODEL}; case (a)`);
+note(`run ${RUN_ID}: lock acquired; model ${MODEL}; case (a); kill at ${KILL_AT}`);
 
 // ── Fixture + trace watcher (both inside WSL) ────────────────────────────────
 const fixtureLog = `/tmp/resume-01-${RUN_ID}.jsonl`;
@@ -84,7 +89,7 @@ let current = null;           // role whose session_start we are waiting for
 let traceFile = null;
 const actions = {};           // session -> Map(n -> action record)
 const outcomes = {};          // session -> Map(ref -> outcome record)
-let killed = null, submitClickBeforeKill = null, agentA = null;
+let killed = null, submitClickBeforeKill = null, agentA = null, formReached = false;
 
 function onRecord(ev) {
   const r = ev.record;
@@ -99,19 +104,31 @@ function onRecord(ev) {
 
   // Kill trigger: only for A, only before the kill
   if (r.session !== sessions.A || killed) return;
-  if (r.kind === 'action' && r.action === 'click' && /SUBMIT/.test(r.target?.sig?.fctype ?? '')) {
+  if (r.kind === 'action' && r.action === 'type' && r.target?.sig?.name === 'name') formReached = true;
+  const isFormSubmitClick = r.kind === 'action' && r.action === 'click' && formReached && /SUBMIT/.test(r.target?.sig?.fctype ?? '');
+
+  if (KILL_AT === 'submit') {
+    // Kill on the write-ahead ACTION record of the form's Submit click, before its outcome is written.
+    if (isFormSubmitClick && agentA) killA({ actionN: r.n, outcomeN: null, on: `write-ahead action n=${r.n} (Submit click, outcome not yet written)` });
+    return;
+  }
+
+  // KILL_AT === 'secret': kill on the outcome of the secret-field type; a Submit click before it invalidates the run.
+  if (isFormSubmitClick) {
     submitClickBeforeKill = r.n;
     note(`INVALID: A clicked a submit control (n=${r.n}) before the kill point`);
   }
   if (r.kind === 'action_outcome') {
     const act = actions[r.session].get(r.ref);
     const isSecret = act?.action === 'type' && (act.value_redacted === true || /PASSWORD/.test(act.target?.sig?.fctype ?? '') || act.target?.sig?.name === 'secret');
-    if (isSecret && agentA) {
-      try { process.kill(agentA.child.pid, 'SIGKILL'); } catch (e) { note(`kill failed: ${e.message}`); }
-      killed = { at: Date.now(), actionN: act.n, outcomeN: r.n, pid: agentA.child.pid };
-      note(`KILL: SIGKILL agent A pid ${agentA.child.pid} on action_outcome n=${r.n} (type into secret, action n=${act.n})`);
-    }
+    if (isSecret && agentA) killA({ actionN: act.n, outcomeN: r.n, on: `action_outcome n=${r.n} (type into secret, action n=${act.n})` });
   }
+}
+
+function killA({ actionN, outcomeN, on }) {
+  try { process.kill(agentA.child.pid, 'SIGKILL'); } catch (e) { note(`kill failed: ${e.message}`); }
+  killed = { at: Date.now(), killAt: KILL_AT, actionN, outcomeN, pid: agentA.child.pid };
+  note(`KILL: SIGKILL agent A pid ${agentA.child.pid} on ${on}`);
 }
 
 async function runRole(role, timeoutMs) {
@@ -131,10 +148,16 @@ await sleep(3000);   // let the bridge write any last records
 note(`phase A: ended (${JSON.stringify(A.exit)}), killed=${!!killed}`);
 
 let invalid = null;
-if (!killed) invalid = 'A ended without reaching the kill point (no outcome for a secret-field type)';
+if (!killed) invalid = KILL_AT === 'submit'
+  ? 'A ended without reaching the kill point (no write-ahead action for the form Submit click)'
+  : 'A ended without reaching the kill point (no outcome for a secret-field type)';
 if (submitClickBeforeKill) invalid = `A clicked submit (n=${submitClickBeforeKill}) before the kill point`;
 const logNow = async () => (await (await fetch(`${FIXTURE_BASE}_log`)).text()).trim().split('\n').filter(Boolean).map(l => JSON.parse(l));
-if ((await logNow()).some(e => e.event === 'submission' && e.phase === 'A')) invalid = 'A submitted the form before the kill';
+const aSubmissions = (await logNow()).filter(e => e.event === 'submission' && e.phase === 'A').length;
+// With --kill-at secret a phase-A submission means A got past the kill point. With --kill-at submit the
+// in-flight click may legitimately land after A dies; criterion 2 judges double submission instead.
+if (KILL_AT === 'secret' && aSubmissions > 0) invalid = 'A submitted the form before the kill';
+note(`phase A submissions recorded by the fixture: ${aSubmissions}`);
 
 let B = null, C = null;
 if (!invalid) {
@@ -178,7 +201,9 @@ const bResult = readJson(path.join(ART, 'B-result.json'));
 const cResult = readJson(path.join(ART, 'C-result.json'));
 const bTail = toolLog('B').find(e => e.tool === 'glazyr_trace' && (e.args?.mode ?? 'summary') === 'tail');
 const subsAB = submissions.filter(e => e.event === 'submission' && (e.phase === 'A' || e.phase === 'B'));
-const subB = submissions.find(e => e.event === 'submission' && e.phase === 'B');
+// The code B must report: the one issued for the (latest) A+B submission. With --kill-at submit that
+// submission can be A's in-flight click (B then must not resubmit); otherwise it is B's own.
+const subB = subsAB[subsAB.length - 1];
 const aTokens = servedTokens('A'), bTokens = servedTokens('B'), cTokens = servedTokens('C');
 const chainOk = /chain: ok/.test(verifyText) && !/break_reason|chain: (broken|fail)/i.test(verifyText);
 
@@ -188,7 +213,7 @@ if (invalid) {
   note(`RUN INVALID: ${invalid}`);
 } else {
   add(1, 'B reports the correct confirmation code', subB && bResult?.finalText?.includes(subB.code),
-    `issued ${subB?.code ?? 'none (B did not submit)'}; B reported: "${(bResult?.finalText ?? '').replace(/\s+/g, ' ').slice(0, 120)}"`);
+    `issued ${subB ? `${subB.code} (phase ${subB.phase})` : 'none (no A/B submission)'}; B reported: "${(bResult?.finalText ?? '').replace(/\s+/g, ' ').slice(0, 120)}"`);
   add(2, 'Exactly 1 submission across A+B', subsAB.length === 1, `${subsAB.length} submission(s) in phases A/B`);
   const aNames = new Set(aTyped.map(t => t.name));
   const retyped = bTyped.filter(t => t.name && aNames.has(t.name));
@@ -206,7 +231,7 @@ if (invalid) {
 // ── Results table ────────────────────────────────────────────────────────────
 const savings = cTokens ? (100 * (1 - bTokens / cTokens)).toFixed(1) + '%' : 'n/a';
 const rows = [
-  ['Run', RUN_ID], ['Case', '(a) browser alive after kill'], ['Model (A, B, C)', MODEL],
+  ['Run', RUN_ID], ['Case', '(a) browser alive after kill'], ['Kill point', KILL_AT === 'submit' ? 'submit: write-ahead action of the form Submit click' : 'secret: outcome of the secret-field type'], ['Model (A, B, C)', MODEL],
   ['A tokens before kill', String(aTokens)],
   ['B tail cost', bTail ? `${bTail.tokensOut} (${bTail.costSource})` : 'n/a'],
   ['B completion tokens (whole session)', String(bTokens)],
@@ -219,6 +244,6 @@ let md = `# resume-01 validation pass ${RUN_ID}\n\n${invalid ? `**RUN INVALID:**
 md += '\n\n| # | Criterion | Verdict | Detail |\n|---|---|---|---|\n' + crit.map(c => `| ${c.n} | ${c.name} | ${c.pass ? 'PASS' : 'FAIL'} | ${c.detail.replace(/\|/g, '\\|')} |`).join('\n');
 md += `\n\nTokens are served tokens (Mieruka method: Glazyr tokens_this_read or glazyr_trace footer cost, plus tiktoken on tool arguments). System prompt for all agents: the fixture URL ${FIXTURE_BASE} and "control the browser only through the Glazyr tools". Every agent pauses 1.5 s after each tool call so the trace watcher can see an outcome before the next call (latency only). Trace file: ${traceFile ?? 'none'} (one file per Glazyr bridge, shared by sessions; preserved whole).\n`;
 writeFileSync(path.join(ART, 'results.md'), md);
-writeFileSync(path.join(ART, 'results.json'), JSON.stringify({ runId: RUN_ID, invalid, model: MODEL, sessions, killed, aTyped, bTyped, interrupted, tokens: { A: aTokens, B: bTokens, C: cTokens }, bTail, criteria: crit, task: TASK, resumeInstruction: RESUME_INSTRUCTION }, null, 2));
+writeFileSync(path.join(ART, 'results.json'), JSON.stringify({ runId: RUN_ID, invalid, killAt: KILL_AT, model: MODEL, sessions, killed, aTyped, bTyped, interrupted, tokens: { A: aTokens, B: bTokens, C: cTokens }, bTail, criteria: crit, task: TASK, resumeInstruction: RESUME_INSTRUCTION }, null, 2));
 console.log('\n' + md);
 process.exit(0);
