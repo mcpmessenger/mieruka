@@ -50,15 +50,38 @@ for (let i = 0; ; i++) {
 note(`run ${RUN_ID}: lock acquired; model ${MODEL}; case (${CASE}); kill at ${KILL_AT}`);
 
 // ── Fixture + trace watcher (both inside WSL) ────────────────────────────────
+// Change C (amendment #2): case (b) starts from a fresh trace. Restart the default 0.3.4 resident bridge
+// (SIGKILL it; the next launcher starts a new one) so A writes a NEW trace file that holds only this
+// run's session. Only the default install's bridge is touched here, never the pinned 0.3.3 bridge or
+// the browser.
+let bridgeRestart = null;
+if (CASE === 'b') {
+  const ps = () => execFileSync('wsl.exe', [...DISTRO, 'ps', '-eo', 'pid=,args='], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
+    .split('\n').map(l => l.trim().match(/^(\d+)\s+(.*)$/)).filter(Boolean).map(([, p, a]) => ({ pid: Number(p), args: a }));
+  const isDefaultBridge = p => /\/root\/glazyr-mcp\/node_modules\/@glazyr\/mcp\/bridge\/glazyr_mcp\.py --resident/.test(p.args) && !/mieruka-glazyr/.test(p.args);
+  const before = ps().filter(isDefaultBridge).map(p => p.pid);
+  if (before.length) { try { execFileSync('wsl.exe', [...DISTRO, 'kill', '-9', ...before.map(String)], { stdio: 'ignore' }); } catch { /* verified below */ } }
+  let still = before;
+  for (let i = 0; i < 20 && still.length; i++) {
+    still = ps().filter(p => before.includes(p.pid)).map(p => p.pid);
+    if (still.length) execFileSync(process.execPath, ['-e', 'setTimeout(() => {}, 250)']);
+  }
+  bridgeRestart = { killedDefaultBridges: before, stillAlive: still };
+  note(`case (b): default 0.3.4 trace bridge restarted before the run (killed ${before.length ? before.join(',') : 'none running'}; still alive: ${still.length ? still.join(',') : 'none'})`);
+}
+
 const fixtureLog = `/tmp/resume-01-${RUN_ID}.jsonl`;
 const fixture = spawn('wsl.exe', [...DISTRO, 'node', toWsl(path.join(HERE, 'fixture', 'server.cjs')), '--port', String(FIXTURE_PORT), '--log', fixtureLog], { stdio: 'ignore' });
 const watcher = spawn('wsl.exe', [...DISTRO, 'node', toWsl(path.join(HERE, 'trace-watch.cjs')), '--dir', TRACE_DIR], { stdio: ['ignore', 'pipe', 'ignore'] });
 
 const events = [];            // { file, line, record, at }
+const newFiles = new Set();      // trace files that appeared after the watcher started (= created after run start)
+let traceInfo = null;            // A's trace file: created after run start? sessions in it before A?
 let watcherReady = false;
 createInterface({ input: watcher.stdout }).on('line', l => {
   let m; try { m = JSON.parse(l); } catch { return; }
   if (m.ready) { watcherReady = true; return; }
+  if (m.newFile) { newFiles.add(m.file); return; }
   if (m.record) { events.push({ ...m, at: Date.now() }); onRecord(events[events.length - 1]); }
 });
 
@@ -100,6 +123,7 @@ function onRecord(ev) {
   const r = ev.record;
   if (r.kind === 'session_start' && current && !sessions[current]) {
     sessions[current] = r.session; traceFile ??= ev.file;
+    if (current === 'A') traceInfo = { file: ev.file, createdAfterRunStart: newFiles.has(ev.file), sessionsBefore: [...new Set(events.filter(e => e.file === ev.file && e.record !== r && e.record?.session && e.record.session !== r.session).map(e => e.record.session))] };
     note(`${current} session = ${r.session} (trace ${ev.file})`);
   }
   if (!r.session) return;
@@ -230,6 +254,10 @@ if (KILL_AT === 'secret' && aSubmissions > 0) invalid = 'A submitted the form be
 note(`phase A submissions recorded by the fixture: ${aSubmissions}`);
 
 if (!invalid && CASE === 'b' && !bridgeKill?.browserDied) invalid = 'Case (b) INVALID — browser survived';
+const traceSessionsAtKill = traceFile ? [...new Set(events.filter(e => e.file === traceFile && e.record?.session).map(e => e.record.session))] : [];
+if (!invalid && CASE === 'b' && !(traceInfo?.createdAfterRunStart && traceSessionsAtKill.length === 1)) {
+  invalid = `Case (b) INVALID — A's trace file is not a fresh single-session file (created at this run's start: ${traceInfo?.createdAfterRunStart ?? 'unknown'}; sessions in it: ${traceSessionsAtKill.join(', ') || 'none'})`;
+}
 let B = null, C = null;
 if (!invalid) {
   note('phase B: start'); B = await runRole('B', 8 * 60_000); note(`phase B: ended ${JSON.stringify(B.exit)}`);
@@ -342,6 +370,10 @@ const rows = [
   ['Submissions A / B / C', ['A', 'B', 'C'].map(p => submissions.filter(e => e.event === 'submission' && e.phase === p).length).join(' / ')],
   ['LLM API tokens in/out (A, B, C)', ['A', 'B', 'C'].map(r => { const x = readJson(path.join(ART, `${r}-result.json`))?.totals; return x ? `${x.llmInput}/${x.llmOutput}` : (r === 'A' ? 'killed' : 'n/a'); }).join(', ')],
 ];
+if (CASE === 'b') {
+  const sessionsFinal = traceFile ? [...new Set(events.filter(e => e.file === traceFile && e.record?.session).map(e => e.record.session))] : [];
+  rows.splice(3, 0, ['Trace file (A)', `${traceFile ?? 'none'} - created at this run's start: ${traceInfo?.createdAfterRunStart ? 'yes' : 'NO'}; sessions in it: ${sessionsFinal.join(', ') || 'none'}; default bridge restarted before the run: ${bridgeRestart?.killedDefaultBridges?.length ? 'killed pid ' + bridgeRestart.killedDefaultBridges.join(',') : 'none was running'}`]);
+}
 const killedLine = CASE === 'b' && bridgeKill && !bridgeKill.refused
   ? `Killed processes: agent A pid ${killed?.pid}; trace bridge pid ${bridgeKill.traceBridgePid} (default 0.3.4 resident bridge); browser pid ${bridgeKill.browserPid} (Glazyr headless_shell, ${bridgeKill.identifiedBy}; owned by pid ${bridgeKill.browserOwner?.pid ?? '?'}); all pids killed: ${bridgeKill.killed.join(', ')}; browser died: ${bridgeKill.browserDied ? 'yes' : 'NO'}\n\n`
   : (CASE === 'b' ? `Killed processes: agent A pid ${killed?.pid ?? 'none'}; no bridge or browser was killed\n\n` : '');
@@ -349,6 +381,6 @@ let md = `# resume-01 validation pass ${RUN_ID}\n\n${invalid ? (invalid.startsWi
 md += '\n\n| # | Criterion | Verdict | Detail |\n|---|---|---|---|\n' + crit.map(c => `| ${c.n} | ${c.name} | ${c.verdict ?? (c.pass ? 'PASS' : 'FAIL')} | ${c.detail.replace(/\|/g, '\\|')} |`).join('\n');
 md += `\n\nTokens are served tokens (Mieruka method: Glazyr tokens_this_read or glazyr_trace footer cost, plus tiktoken on tool arguments). System prompt for all agents: the fixture URL ${FIXTURE_BASE} and "control the browser only through the Glazyr tools". Every agent pauses 1.5 s after each tool call so the trace watcher can see an outcome before the next call (latency only). Trace file: ${traceFile ?? 'none'} (one file per Glazyr bridge, shared by sessions; preserved whole).\n`;
 writeFileSync(path.join(ART, 'results.md'), md);
-writeFileSync(path.join(ART, 'results.json'), JSON.stringify({ runId: RUN_ID, invalid, case: CASE, killAt: KILL_AT, bridgeKill, traceFiles: [...new Set(events.map(e => e.file).filter(Boolean))], model: MODEL, sessions, killed, aTyped, bTyped, interrupted, tokens: { A: aTokens, B: bTokens, C: cTokens }, bTail, criteria: crit, statements: { A: statementFor('A', CASE), B: statementFor('B', CASE), C: statementFor('C', CASE) } }, null, 2));
+writeFileSync(path.join(ART, 'results.json'), JSON.stringify({ runId: RUN_ID, invalid, case: CASE, killAt: KILL_AT, bridgeKill, bridgeRestart, traceInfo, traceFiles: [...new Set(events.map(e => e.file).filter(Boolean))], model: MODEL, sessions, killed, aTyped, bTyped, interrupted, tokens: { A: aTokens, B: bTokens, C: cTokens }, bTail, criteria: crit, statements: { A: statementFor('A', CASE), B: statementFor('B', CASE), C: statementFor('C', CASE) } }, null, 2));
 console.log('\n' + md);
 process.exit(0);
