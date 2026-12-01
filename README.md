@@ -53,6 +53,87 @@ Regression check (also run by the Kiro hook in `.kiro/hooks/regression-benchmark
 node harness/index.js --scenario s1 --regression-check   # exits 1 if any stack is >10% above harness/baselines.json
 ```
 
+## Bring your own stack
+
+Run Mieruka's scenarios against your own MCP server. Adding a stack is configuration, not code: an endpoint plus a `toolMap` that translates the six canonical verbs (`navigate`, `read`, `click`, `type`, `submit`, `extract`) into that server's tools. Scenarios never name a stack-specific tool. Registry runs support S1 and S4 only (S2 needs Glazyr's out-of-band settle wait; S3 kills and restarts processes). The built-in three-way benchmark is unchanged.
+
+Worked example: a stock Playwright MCP served over HTTP, with no adapter code.
+
+1. Start the server. `--isolated` gives each session its own browser; without it a second run fails with "Browser is already in use".
+
+```powershell
+npx --yes @playwright/mcp@latest --headless --browser chromium --isolated --port 8931
+```
+
+2. Start the dashboard (`npm start`) and register the stack. This is the exact body that was registered. Mieruka connects, lists the server's tools, checks that every verb maps to a tool and that each tool's required arguments are supplied, and rejects the stack with a specific reason otherwise.
+
+```json
+{
+  "name": "Playwright MCP (HTTP)",
+  "id": "playwright-http",
+  "transport": "http",
+  "url": "http://localhost:8931/mcp",
+  "toolMap": {
+    "navigate": {
+      "tool": "browser_navigate",
+      "args": {
+        "url": "{{url}}"
+      }
+    },
+    "read": {
+      "tool": "browser_snapshot",
+      "args": {}
+    },
+    "click": {
+      "tool": "browser_click",
+      "args": {
+        "element": "{{target}}",
+        "target": "text={{target}}"
+      }
+    },
+    "type": {
+      "tool": "browser_type",
+      "args": {
+        "element": "{{field}} input",
+        "target": "[name={{field}}]",
+        "text": "{{text}}"
+      }
+    },
+    "submit": {
+      "tool": "browser_click",
+      "args": {
+        "element": "Submit button",
+        "target": "button[type=submit], input[type=submit], button:not([type])"
+      }
+    },
+    "extract": {
+      "from": "read"
+    }
+  }
+}
+```
+
+```powershell
+Invoke-RestMethod -Method Post -ContentType 'application/json' -InFile reg.json http://localhost:3000/api/stacks
+```
+
+3. Run a scenario and fetch the receipt (same shape as a built-in receipt).
+
+```powershell
+$run = Invoke-RestMethod -Method Post -ContentType 'application/json' -Body '{"stackId":"playwright-http","scenarioId":"s1"}' http://localhost:3000/api/runs
+Invoke-RestMethod http://localhost:3000/api/receipts/$($run.receiptId)
+```
+
+The same flow is available in the dashboard: **Stacks** to register, then pick the stack on the **Run** page.
+
+Rules of the registry:
+
+- Headers reference an environment variable by name (`{"name":"Authorization","env":"MY_TOKEN","prefix":"Bearer "}`). A raw secret is rejected and never written to disk.
+- Cloud metadata and link-local addresses (169.254.0.0/16, `metadata.google.internal`, and similar) are rejected at registration and again at connect time.
+- A run that cannot connect, or exceeds `MIERUKA_RUN_TIMEOUT_MS` (default 300000), fails with a reason. It does not affect other runs.
+- `stdio` stacks run a local command, so they are refused unless the server sets `MIERUKA_ALLOW_STDIO_STACKS=1` and the request comes from the same machine.
+- Built-in stacks are presets and cannot be edited or deleted. Details: `.kiro/specs/byo-stack/`.
+
 ## Soak loop (diagnostics)
 
 `harness/diagnostics/soak.mjs` runs S1 and S2 repeatedly to catch the intermittent Glazyr failure. Every run is logged with the response start of each action, `isError`, `glazyr_status` and the browser's page targets. Start it detached; it keeps running after the terminal and Kiro are closed:
