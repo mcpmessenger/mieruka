@@ -1,0 +1,139 @@
+{
+  "version": 1,
+  "stacks": [
+    {
+      "id": "glazyr",
+      "name": "Glazyr",
+      "builtin": true,
+      "transport": "stdio",
+      "command": "wsl.exe",
+      "args": [
+        "-d",
+        "glazyr-internal",
+        "-u",
+        "root",
+        "--",
+        "env",
+        "GLAZYR_HOME=/root/mieruka-glazyr-home",
+        "node",
+        "/root/mieruka-glazyr-install/node_modules/@glazyr/mcp/launcher.js"
+      ],
+      "headers": [],
+      "toolMap": {
+        "navigate": {
+          "tool": "glazyr_navigate",
+          "args": {
+            "url": "{{url}}"
+          }
+        },
+        "read": {
+          "tool": "glazyr_peek",
+          "args": {
+            "full": true
+          }
+        },
+        "click": {
+          "tool": "glazyr_click",
+          "args": {
+            "node_id": "{{bind.node|int}}"
+          },
+          "bind": {
+            "node": {
+              "from": "read",
+              "pattern": "\\[(\\d+)\\] (?:link|input \\w+) '[^'\\n]*{{target}}"
+            }
+          }
+        },
+        "type": {
+          "tool": "glazyr_type",
+          "args": {
+            "node_id": "{{bind.node|int}}",
+            "text": "{{text}}"
+          },
+          "bind": {
+            "node": {
+              "from": "read",
+              "pattern": "\\[(\\d+)\\] input \\w+ name='{{field}}'"
+            }
+          }
+        },
+        "submit": {
+          "tool": "glazyr_click",
+          "args": {
+            "node_id": "{{bind.node|int}}"
+          },
+          "bind": {
+            "node": {
+              "from": "read",
+              "pattern": "\\[(\\d+)\\] input BUTTON_SUBMIT"
+            }
+          }
+        },
+        "extract": {
+          "from": "read"
+        }
+      }
+    },
+    {
+      "id": "playwright",
+      "name": "Playwright MCP",
+      "builtin": true,
+      "transport": "stdio",
+      "command": "npx",
+      "args": [
+        "--yes",
+        "@playwright/mcp@latest",
+        "--headless",
+        "--browser",
+        "chromium"
+      ],
+      "headers": [],
+      "toolMap": {
+        "navigate": {
+          "tool": "browser_navigate",
+          "args": {
+            "url": "{{url}}"
+          }
+        },
+        "read": {
+          "tool": "browser_snapshot",
+          "args": {}
+        },
+        "click": {
+          "tool": "browser_click",
+          "args": {
+            "element": "{{target}}",
+            "target": "text={{target}}"
+          }
+        },
+        "type": {
+          "tool": "browser_type",
+          "args": {
+            "element": "{{field}} input",
+            "target": "[name={{field}}]",
+            "text": "{{text}}"
+          }
+        },
+        "submit": {
+          "tool": "browser_click",
+          "args": {
+            "element": "Submit button",
+            "target": "button[type=submit], input[type=submit], button:not([type])"
+          }
+        },
+        "extract": {
+          "from": "read"
+        }
+      }
+    },
+    {
+      "id": "cdp",
+      "name": "Raw CDP",
+      "builtin": true,
+      "transport": "builtin",
+      "adapter": "cdp",
+      "engine": "legacy",
+      "headers": []
+    }
+  ]
+}
