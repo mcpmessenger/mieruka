@@ -1,0 +1,353 @@
+{
+  "version": 1,
+  "runs": [
+    {
+      "receiptId": "7c33858d-7a37-4c89-93a1-4931f258b01b",
+      "stackId": "playwright-http",
+      "scenarioId": "s1",
+      "model": "claude-3-5-sonnet-20241022",
+      "status": "done",
+      "startedAt": "2026-12-01T23:49:12.853Z",
+      "finishedAt": "2026-12-01T23:49:15.115Z",
+      "error": null,
+      "receipt": {
+        "runId": "7c33858d-7a37-4c89-93a1-4931f258b01b",
+        "scenarioId": "s1",
+        "model": "claude-3-5-sonnet-20241022",
+        "generatedAt": "2026-12-01T23:49:15.087Z",
+        "winner": "playwright-http",
+        "stacks": [
+          {
+            "stack": "playwright-http",
+            "tokensTotal": 1415,
+            "tokensPerCorrectTask": 1415,
+            "estimatedCostUSD": 0.00566,
+            "latencyMs": 1752,
+            "success": true,
+            "additionalTasks": null,
+            "savingsSummary": null
+          }
+        ]
+      },
+      "result": {
+        "runId": "7c33858d-7a37-4c89-93a1-4931f258b01b",
+        "stack": "playwright-http",
+        "tokensIn": 145,
+        "tokensOut": 1270,
+        "tokensTotal": 1415,
+        "actions": [
+          {
+            "seq": 1,
+            "tool": "browser_navigate",
+            "tokensIn": 14,
+            "tokensOut": 70,
+            "durationMs": 810,
+            "isError": false,
+            "head": "### Ran Playwright code\n```js\nawait page.goto('https://httpbin.org/forms/post');\n```\n### Page\n- Page URL: https://httpbin.org/forms/post\n### Snapshot\n- [Snapshot](.playwright-mcp\\page-2026-12-01T23-49"
+          },
+          {
+            "seq": 2,
+            "tool": "browser_snapshot",
+            "tokensIn": 3,
+            "tokensOut": 541,
+            "durationMs": 19,
+            "isError": false,
+            "head": "### Page\n- Page URL: https://httpbin.org/forms/post\n- Console: 1 errors, 0 warnings\n### Snapshot\n```yaml\n- generic [ref=e2]:\n  - paragraph [ref=e3]:\n    - generic [ref=e4]:\n      - text: \"Customer nam"
+          },
+          {
+            "seq": 3,
+            "tool": "browser_type",
+            "tokensIn": 24,
+            "tokensOut": 26,
+            "durationMs": 54,
+            "isError": false,
+            "head": "### Ran Playwright code\n```js\nawait page.locator('[name=custname]').fill('Mieruka');\n```"
+          },
+          {
+            "seq": 4,
+            "tool": "browser_type",
+            "tokensIn": 25,
+            "tokensOut": 27,
+            "durationMs": 27,
+            "isError": false,
+            "head": "### Ran Playwright code\n```js\nawait page.locator('[name=custtel]').fill('555-0100');\n```"
+          },
+          {
+            "seq": 5,
+            "tool": "browser_type",
+            "tokensIn": 26,
+            "tokensOut": 28,
+            "durationMs": 19,
+            "isError": false,
+            "head": "### Ran Playwright code\n```js\nawait page.locator('[name=custemail]').fill('test@mieruka.dev');\n```"
+          },
+          {
+            "seq": 6,
+            "tool": "browser_type",
+            "tokensIn": 24,
+            "tokensOut": 27,
+            "durationMs": 30,
+            "isError": false,
+            "head": "### Ran Playwright code\n```js\nawait page.locator('[name=comments]').fill('s1-batch4');\n```"
+          },
+          {
+            "seq": 7,
+            "tool": "browser_click",
+            "tokensIn": 26,
+            "tokensOut": 80,
+            "durationMs": 695,
+            "isError": false,
+            "head": "### Ran Playwright code\n```js\nawait page.locator('button[type=submit], input[type=submit], button:not([type])').click();\n```\n### Page\n- Page URL: https://httpbin.org/post\n### Snapshot\n- [Snapshot](.pl"
+          },
+          {
+            "seq": 8,
+            "tool": "browser_snapshot",
+            "tokensIn": 3,
+            "tokensOut": 471,
+            "durationMs": 15,
+            "isError": false,
+            "head": "### Page\n- Page URL: https://httpbin.org/post\n### Snapshot\n```yaml\n- generic [active] [ref=f1e1]: \"{ \\\"args\\\": {}, \\\"headers\\\": { \\\"Accept\\\": \\\"text/html,application/xhtml+xml,application/xml;q=0.9,im"
+          }
+        ],
+        "success": true,
+        "latencyMs": 1752,
+        "scenarioId": "s1",
+        "startedAt": "2026-12-01T23:49:13.332Z",
+        "model": "claude-3-5-sonnet-20241022",
+        "_verifyReason": "Form submitted (ok); fact matched"
+      }
+    },
+    {
+      "receiptId": "4099718f-5526-443b-8e98-5f9818144fa7",
+      "stackId": "playwright-http",
+      "scenarioId": "s4",
+      "model": "claude-3-5-sonnet-20241022",
+      "status": "done",
+      "startedAt": "2026-12-01T23:49:16.926Z",
+      "finishedAt": "2026-12-01T23:49:22.642Z",
+      "error": null,
+      "receipt": {
+        "runId": "4099718f-5526-443b-8e98-5f9818144fa7",
+        "scenarioId": "s4",
+        "model": "claude-3-5-sonnet-20241022",
+        "generatedAt": "2026-12-01T23:49:22.599Z",
+        "winner": "none",
+        "stacks": [
+          {
+            "stack": "playwright-http",
+            "tokensTotal": 67,
+            "tokensPerCorrectTask": null,
+            "estimatedCostUSD": 0.000268,
+            "latencyMs": 5215,
+            "success": false,
+            "additionalTasks": null,
+            "savingsSummary": null
+          }
+        ]
+      },
+      "result": {
+        "runId": "4099718f-5526-443b-8e98-5f9818144fa7",
+        "stack": "playwright-http",
+        "tokensIn": 16,
+        "tokensOut": 51,
+        "tokensTotal": 67,
+        "actions": [
+          {
+            "seq": 1,
+            "tool": "browser_navigate",
+            "tokensIn": 16,
+            "tokensOut": 51,
+            "durationMs": 5141,
+            "isError": true,
+            "head": "### Error\nError: Browser is already in use for C:\\Users\\senti\\AppData\\Local\\ms-playwright-mcp\\mcp-chrome-for-testing-6d63b86, use --isolated to run multiple instances of the same browser"
+          }
+        ],
+        "success": false,
+        "latencyMs": 5215,
+        "scenarioId": "s4",
+        "startedAt": "2026-12-01T23:49:17.380Z",
+        "model": "claude-3-5-sonnet-20241022",
+        "_verifyReason": "run failed: verb \"navigate\" (tool \"browser_navigate\"): the server reported an error: ### Error Error: Browser is already in use for C:\\Users\\senti\\AppData\\Local\\ms-playwright-mcp\\mcp-chrome-for-testing-6d63b86, use --isolated to run multiple instances of the same browser",
+        "_error": "verb \"navigate\" (tool \"browser_navigate\"): the server reported an error: ### Error Error: Browser is already in use for C:\\Users\\senti\\AppData\\Local\\ms-playwright-mcp\\mcp-chrome-for-testing-6d63b86, use --isolated to run multiple instances of the same browser"
+      }
+    },
+    {
+      "receiptId": "45d4e586-a871-447f-8eba-b65e8811ef10",
+      "stackId": "playwright-http",
+      "scenarioId": "s1",
+      "model": "claude-3-5-sonnet-20241022",
+      "status": "done",
+      "startedAt": "2026-12-01T23:50:03.979Z",
+      "finishedAt": "2026-12-01T23:50:06.327Z",
+      "error": null,
+      "receipt": {
+        "runId": "45d4e586-a871-447f-8eba-b65e8811ef10",
+        "scenarioId": "s1",
+        "model": "claude-3-5-sonnet-20241022",
+        "generatedAt": "2026-12-01T23:50:06.297Z",
+        "winner": "playwright-http",
+        "stacks": [
+          {
+            "stack": "playwright-http",
+            "tokensTotal": 1415,
+            "tokensPerCorrectTask": 1415,
+            "estimatedCostUSD": 0.00566,
+            "latencyMs": 1875,
+            "success": true,
+            "additionalTasks": null,
+            "savingsSummary": null
+          }
+        ]
+      },
+      "result": {
+        "runId": "45d4e586-a871-447f-8eba-b65e8811ef10",
+        "stack": "playwright-http",
+        "tokensIn": 145,
+        "tokensOut": 1270,
+        "tokensTotal": 1415,
+        "actions": [
+          {
+            "seq": 1,
+            "tool": "browser_navigate",
+            "tokensIn": 14,
+            "tokensOut": 70,
+            "durationMs": 935,
+            "isError": false,
+            "head": "### Ran Playwright code\n```js\nawait page.goto('https://httpbin.org/forms/post');\n```\n### Page\n- Page URL: https://httpbin.org/forms/post\n### Snapshot\n- [Snapshot](.playwright-mcp\\page-2026-12-01T23-50"
+          },
+          {
+            "seq": 2,
+            "tool": "browser_snapshot",
+            "tokensIn": 3,
+            "tokensOut": 541,
+            "durationMs": 33,
+            "isError": false,
+            "head": "### Page\n- Page URL: https://httpbin.org/forms/post\n- Console: 1 errors, 0 warnings\n### Snapshot\n```yaml\n- generic [ref=e2]:\n  - paragraph [ref=e3]:\n    - generic [ref=e4]:\n      - text: \"Customer nam"
+          },
+          {
+            "seq": 3,
+            "tool": "browser_type",
+            "tokensIn": 24,
+            "tokensOut": 26,
+            "durationMs": 52,
+            "isError": false,
+            "head": "### Ran Playwright code\n```js\nawait page.locator('[name=custname]').fill('Mieruka');\n```"
+          },
+          {
+            "seq": 4,
+            "tool": "browser_type",
+            "tokensIn": 25,
+            "tokensOut": 27,
+            "durationMs": 31,
+            "isError": false,
+            "head": "### Ran Playwright code\n```js\nawait page.locator('[name=custtel]').fill('555-0100');\n```"
+          },
+          {
+            "seq": 5,
+            "tool": "browser_type",
+            "tokensIn": 26,
+            "tokensOut": 28,
+            "durationMs": 32,
+            "isError": false,
+            "head": "### Ran Playwright code\n```js\nawait page.locator('[name=custemail]').fill('test@mieruka.dev');\n```"
+          },
+          {
+            "seq": 6,
+            "tool": "browser_type",
+            "tokensIn": 24,
+            "tokensOut": 27,
+            "durationMs": 21,
+            "isError": false,
+            "head": "### Ran Playwright code\n```js\nawait page.locator('[name=comments]').fill('s1-batch4');\n```"
+          },
+          {
+            "seq": 7,
+            "tool": "browser_click",
+            "tokensIn": 26,
+            "tokensOut": 80,
+            "durationMs": 642,
+            "isError": false,
+            "head": "### Ran Playwright code\n```js\nawait page.locator('button[type=submit], input[type=submit], button:not([type])').click();\n```\n### Page\n- Page URL: https://httpbin.org/post\n### Snapshot\n- [Snapshot](.pl"
+          },
+          {
+            "seq": 8,
+            "tool": "browser_snapshot",
+            "tokensIn": 3,
+            "tokensOut": 471,
+            "durationMs": 14,
+            "isError": false,
+            "head": "### Page\n- Page URL: https://httpbin.org/post\n### Snapshot\n```yaml\n- generic [active] [ref=f1e1]: \"{ \\\"args\\\": {}, \\\"headers\\\": { \\\"Accept\\\": \\\"text/html,application/xhtml+xml,application/xml;q=0.9,im"
+          }
+        ],
+        "success": true,
+        "latencyMs": 1875,
+        "scenarioId": "s1",
+        "startedAt": "2026-12-01T23:50:04.420Z",
+        "model": "claude-3-5-sonnet-20241022",
+        "_verifyReason": "Form submitted (ok); fact matched"
+      }
+    },
+    {
+      "receiptId": "79cd2be9-6b6e-4121-8612-4e1c1216b271",
+      "stackId": "playwright-http",
+      "scenarioId": "s4",
+      "model": "claude-3-5-sonnet-20241022",
+      "status": "done",
+      "startedAt": "2026-12-01T23:50:08.035Z",
+      "finishedAt": "2026-12-01T23:50:10.491Z",
+      "error": null,
+      "receipt": {
+        "runId": "79cd2be9-6b6e-4121-8612-4e1c1216b271",
+        "scenarioId": "s4",
+        "model": "claude-3-5-sonnet-20241022",
+        "generatedAt": "2026-12-01T23:50:10.459Z",
+        "winner": "playwright-http",
+        "stacks": [
+          {
+            "stack": "playwright-http",
+            "tokensTotal": 14098,
+            "tokensPerCorrectTask": 14098,
+            "estimatedCostUSD": 0.056392,
+            "latencyMs": 2003,
+            "success": true,
+            "additionalTasks": null,
+            "savingsSummary": null
+          }
+        ]
+      },
+      "result": {
+        "runId": "79cd2be9-6b6e-4121-8612-4e1c1216b271",
+        "stack": "playwright-http",
+        "tokensIn": 19,
+        "tokensOut": 14079,
+        "tokensTotal": 14098,
+        "actions": [
+          {
+            "seq": 1,
+            "tool": "browser_navigate",
+            "tokensIn": 16,
+            "tokensOut": 120,
+            "durationMs": 1743,
+            "isError": false,
+            "head": "### Ran Playwright code\n```js\nawait page.goto('https://en.wikipedia.org/wiki/Plain_text');\n```\n### Page\n- Page URL: https://en.wikipedia.org/wiki/Plain_text\n- Page Title: Plain text - Wikipedia\n### Sn"
+          },
+          {
+            "seq": 2,
+            "tool": "browser_snapshot",
+            "tokensIn": 3,
+            "tokensOut": 13959,
+            "durationMs": 172,
+            "isError": false,
+            "head": "### Page\n- Page URL: https://en.wikipedia.org/wiki/Plain_text\n- Page Title: Plain text - Wikipedia\n### Snapshot\n```yaml\n- generic [active] [ref=e1]:\n  - link \"Jump to content\" [ref=e2] [cursor=pointer"
+          }
+        ],
+        "success": true,
+        "latencyMs": 2003,
+        "scenarioId": "s4",
+        "startedAt": "2026-12-01T23:50:08.453Z",
+        "model": "claude-3-5-sonnet-20241022",
+        "_verifyReason": "Key phrase found in extracted text"
+      }
+    }
+  ]
+}
