@@ -171,8 +171,12 @@ function page(title, body) {
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
+  <div class="kanji-strip" aria-hidden="true">見える化</div>
   <header>
-    <span class="logo">見える化 Mieruka</span>
+    <a class="brand" href="/" aria-label="Mieruka (見える化, making visible)">
+      <span class="kanji-hero" lang="ja">見える<span class="kanji-mark">化</span></span>
+      <span class="wordmark">MIERUKA</span>
+    </a>
     ${NAV}
   </header>
   <main>${body}</main>

@@ -1,22 +1,21 @@
-/* Mieruka dashboard — single stylesheet, no build step required */
+/* Mieruka dashboard — dark theme with Japanese lettering. Single stylesheet, no build step. */
 
 :root {
-  --bg:       #0f1117;
-  --surface:  #1a1d27;
-  --border:   #2a2d3a;
-  --text:     #e8eaf0;
-  --muted:    #7a7f94;
-  --accent:   #6c8eff;
-  --green:    #4caf7d;
-  --red:      #e05c5c;
-  --gold:     #f5c842;
-  --font:     'Inter', system-ui, sans-serif;
-  --mono:     'JetBrains Mono', 'Fira Mono', monospace;
+  --bg:      #0B0E13;   /* page */
+  --surface: #12161D;   /* panels, cards, table heads */
+  --border:  #232830;   /* row separators, outlines */
+  --text:    #E8E6DF;
+  --muted:   #9BA3AB;
+  --accent:  #EB471F;   /* vermillion: the only bright colour */
+  --loss:    #D9A02E;   /* amber: failed/losing results only */
+  --font:    'Inter', 'Segoe UI', system-ui, sans-serif;
+  --kanji:   'Noto Sans JP', 'Yu Gothic UI', 'Yu Gothic', 'Meiryo', 'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Segoe UI', sans-serif;
+  --mono:    'JetBrains Mono', 'Cascadia Mono', 'Consolas', monospace;
 }
 
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 
-html { font-size: 15px; }
+html { font-size: 15px; background: var(--bg); }
 
 body {
   background: var(--bg);
@@ -26,77 +25,132 @@ body {
   min-height: 100vh;
 }
 
-/* ── Header & nav ────────────────────────────────────────────────────────── */
+/* ── Vertical accent strip: 見える化 down the left edge ───────────────────── */
 
-header {
+.kanji-strip {
+  position: fixed;
+  top: 0;
+  left: 0;
+  height: 100vh;
+  width: 5.5rem;
   display: flex;
   align-items: center;
-  gap: 2rem;
-  padding: 0.75rem 2rem;
-  background: var(--surface);
-  border-bottom: 1px solid var(--border);
+  justify-content: center;
+  border-left: 4px solid var(--accent);
+  writing-mode: vertical-rl;
+  font-family: var(--kanji);
+  font-weight: 900;
+  font-size: 4.5rem;
+  letter-spacing: 0.35em;
+  color: var(--accent);
+  opacity: 0.14;
+  pointer-events: none;
+  user-select: none;
+  z-index: 0;
+}
+
+/* ── Header: kanji hero + wordmark ───────────────────────────────────────── */
+
+header {
   position: sticky;
   top: 0;
   z-index: 10;
+  display: flex;
+  align-items: center;
+  gap: 2.5rem;
+  padding: 1rem 2rem 1rem 7rem;
+  background: var(--bg);
+  border-bottom: 1px solid var(--border);
 }
 
-.logo {
-  font-size: 1.1rem;
-  font-weight: 700;
-  letter-spacing: -0.02em;
-  color: var(--accent);
+.brand {
+  display: flex;
+  align-items: baseline;
+  gap: 0.9rem;
+  text-decoration: none;
   white-space: nowrap;
 }
 
-nav { display: flex; gap: 0.25rem; }
+.kanji-hero {
+  font-family: var(--kanji);
+  font-weight: 900;
+  font-size: 2.6rem;
+  line-height: 1;
+  letter-spacing: 0.04em;
+  color: var(--text);
+}
+
+.kanji-hero .kanji-mark { color: var(--accent); }
+
+.wordmark {
+  font-family: var(--font);
+  font-weight: 700;
+  font-size: 0.95rem;
+  letter-spacing: 0.42em;
+  color: var(--muted);
+}
+
+nav { display: flex; gap: 0.25rem; margin-left: auto; }
 
 nav a {
   color: var(--muted);
   text-decoration: none;
-  padding: 0.3rem 0.75rem;
-  border-radius: 6px;
+  padding: 0.3rem 0.8rem;
+  border-radius: 4px;
   font-size: 0.9rem;
-  transition: color 0.15s, background 0.15s;
+  border-bottom: 2px solid transparent;
+  transition: color 0.15s, border-color 0.15s;
 }
 
-nav a:hover, nav a.active {
-  color: var(--text);
-  background: var(--border);
-}
+nav a:hover { color: var(--text); }
+nav a.active { color: var(--text); border-bottom-color: var(--accent); }
 
 /* ── Main layout ─────────────────────────────────────────────────────────── */
 
 main {
+  position: relative;
+  z-index: 1;
   max-width: 1100px;
   margin: 0 auto;
-  padding: 2rem;
+  padding: 2rem 2rem 3rem 7rem;
 }
 
-h1 { font-size: 1.75rem; font-weight: 700; margin-bottom: 0.5rem; }
-h2 { font-size: 1.1rem; font-weight: 600; margin: 1.75rem 0 0.75rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; }
+h1 { font-size: 1.75rem; font-weight: 700; margin-bottom: 0.5rem; letter-spacing: -0.01em; }
+h2 { font-size: 0.95rem; font-weight: 600; margin: 1.9rem 0 0.75rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.08em; }
 
 p { margin-bottom: 0.75rem; }
 .subtitle { color: var(--muted); margin-bottom: 1.5rem; }
 .muted { color: var(--muted); font-size: 0.9rem; }
 
-/* ── Buttons ─────────────────────────────────────────────────────────────── */
+a { color: var(--accent); }
+a:hover { opacity: 0.85; }
+
+code { font-family: var(--mono); font-size: 0.85em; color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: 3px; padding: 0.05rem 0.3rem; }
+pre code { border: none; padding: 0; }
+
+ul { padding-left: 1.25rem; margin-bottom: 1rem; }
+li { margin-bottom: 0.3rem; font-size: 0.95rem; }
+
+/* ── Buttons (all are links or link-like controls) ───────────────────────── */
 
 .btn-primary, .btn-secondary {
   display: inline-block;
-  padding: 0.5rem 1.25rem;
-  border-radius: 7px;
+  padding: 0.5rem 1.2rem;
+  border-radius: 4px;
   font-size: 0.9rem;
   font-weight: 600;
+  font-family: var(--font);
   text-decoration: none;
   cursor: pointer;
-  border: none;
-  transition: opacity 0.15s;
+  transition: background 0.15s, color 0.15s;
 }
-.btn-primary:hover, .btn-secondary:hover { opacity: 0.85; }
 
-.btn-primary  { background: var(--accent); color: #fff; }
-.btn-secondary { background: var(--border); color: var(--text); }
-.btn-secondary.sm, .btn-primary.sm { padding: 0.25rem 0.65rem; font-size: 0.8rem; }
+.btn-primary   { background: transparent; color: var(--accent); border: 1px solid var(--accent); }
+.btn-primary:hover { background: color-mix(in srgb, var(--accent) 14%, transparent); opacity: 1; }
+.btn-primary:disabled { opacity: 0.5; cursor: wait; }
+.btn-secondary { background: var(--surface); color: var(--text); border: 1px solid var(--border); }
+.btn-secondary:hover { border-color: var(--muted); opacity: 1; }
+.btn-secondary.sm, .btn-primary.sm { padding: 0.2rem 0.6rem; font-size: 0.8rem; }
 
 /* ── Run page ────────────────────────────────────────────────────────────── */
 
@@ -108,38 +162,35 @@ p { margin-bottom: 0.75rem; }
   padding: 1.5rem;
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: 6px;
   margin-bottom: 2rem;
 }
 
 .field { display: flex; flex-direction: column; gap: 0.3rem; }
-.field label { font-size: 0.8rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; }
+.field label { font-size: 0.78rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; }
 
 select {
   background: var(--bg);
   border: 1px solid var(--border);
   color: var(--text);
   padding: 0.4rem 0.75rem;
-  border-radius: 6px;
+  border-radius: 4px;
   font-size: 0.9rem;
   font-family: var(--font);
   min-width: 220px;
 }
 
+select option { background: var(--surface); color: var(--text); }
+
 .run-progress {
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: 6px;
   padding: 1.5rem;
   margin-bottom: 1.5rem;
 }
 
-.token-counters {
-  display: flex;
-  gap: 1.5rem;
-  margin: 1rem 0;
-  flex-wrap: wrap;
-}
+.token-counters { display: flex; gap: 1.5rem; margin: 1rem 0; flex-wrap: wrap; }
 
 .token-counter {
   display: flex;
@@ -147,7 +198,7 @@ select {
   align-items: center;
   background: var(--bg);
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: 6px;
   padding: 1rem 1.5rem;
   min-width: 140px;
 }
@@ -158,7 +209,7 @@ select {
 .run-log {
   background: var(--bg);
   border: 1px solid var(--border);
-  border-radius: 6px;
+  border-radius: 4px;
   padding: 0.75rem 1rem;
   font-family: var(--mono);
   font-size: 0.8rem;
@@ -169,22 +220,12 @@ select {
   word-break: break-all;
 }
 
-.card-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
-  gap: 1rem;
-  margin-top: 0.75rem;
-}
+.card-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 1rem; margin-top: 0.75rem; }
 
-.card {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  padding: 1rem;
-}
-
+.card { background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: 1rem; }
 .card-label { font-size: 0.75rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.08em; margin-bottom: 0.25rem; }
 .card-winner { font-size: 0.95rem; margin-bottom: 0.75rem; }
+.card-winner strong { color: var(--accent); }
 
 .hidden { display: none !important; }
 
@@ -202,22 +243,23 @@ select {
 }
 
 .meta-row strong { color: var(--text); }
-.winner { color: var(--gold); }
+.meta-row .winner { color: var(--accent); }
 
 .savings-box {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
   gap: 0.2rem;
-  background: color-mix(in srgb, var(--gold) 10%, var(--surface));
-  border: 1px solid color-mix(in srgb, var(--gold) 30%, var(--border));
-  border-radius: 10px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--accent);
+  border-radius: 6px;
   padding: 1rem 1.5rem;
   margin-bottom: 1.5rem;
 }
 
-.savings-label { font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
-.savings-value { font-size: 1.5rem; font-weight: 700; color: var(--gold); }
+.savings-label  { font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); }
+.savings-value  { font-size: 1.6rem; font-weight: 700; color: var(--accent); }
 .savings-detail { font-size: 0.85rem; color: var(--muted); }
 
 .receipt-table, .history-table, .trace-table, .about-table {
@@ -225,72 +267,80 @@ select {
   border-collapse: collapse;
   font-size: 0.9rem;
   margin-bottom: 1.5rem;
+  background: var(--bg);
 }
 
 .receipt-table th, .receipt-table td,
 .history-table th, .history-table td,
 .trace-table th,   .trace-table td,
-.about-table  th,  .about-table  td {
+.about-table th,   .about-table td {
   padding: 0.6rem 0.9rem;
   text-align: left;
   border-bottom: 1px solid var(--border);
+  color: var(--text);
 }
 
 .receipt-table th, .history-table th, .trace-table th {
   background: var(--surface);
   color: var(--muted);
   font-size: 0.75rem;
+  font-weight: 600;
   text-transform: uppercase;
-  letter-spacing: 0.05em;
+  letter-spacing: 0.06em;
 }
 
-.about-table th {
-  color: var(--muted);
-  width: 160px;
-  font-weight: 500;
-}
+.about-table th { color: var(--muted); width: 160px; font-weight: 500; background: var(--surface); }
 
-tr:hover td { background: color-mix(in srgb, var(--accent) 4%, transparent); }
-
-.winner-row td { background: color-mix(in srgb, var(--gold) 5%, transparent); }
+tr:hover td { background: var(--surface); }
 
 .badge {
   display: inline-block;
   font-size: 0.65rem;
-  background: var(--gold);
-  color: #000;
+  background: var(--accent);
+  color: var(--bg);
   padding: 0.1rem 0.4rem;
-  border-radius: 4px;
+  border-radius: 3px;
   margin-left: 0.4rem;
   font-weight: 700;
   vertical-align: middle;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
 }
 
 .num { text-align: right; font-family: var(--mono); }
-.pass { color: var(--green); font-weight: 600; }
-.fail { color: var(--red); font-weight: 600; }
 
-.savings { font-size: 0.82rem; color: var(--gold); padding: 0.2rem 0.9rem 0.5rem 0.9rem; }
+/* Results: PASS is vermillion; FAIL is amber so a loss never reads as a win. */
+.pass, table td.pass { color: var(--accent); font-weight: 700; }
+.fail, table td.fail { color: var(--loss); font-weight: 700; }
 
-.note {
-  font-size: 0.82rem;
-  color: var(--muted);
-  margin-bottom: 1.25rem;
+/* Glazyr row highlight (receipt): the row holding Glazyr's trace link. */
+.receipt-table tbody tr:has(a[href*="stack=glazyr"]) td {
+  background: color-mix(in srgb, var(--accent) 9%, var(--bg));
 }
+.receipt-table tbody tr:has(a[href*="stack=glazyr"]) td:first-child {
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+/* Loss rows (any table): amber, and it wins over the Glazyr highlight. */
+table tbody tr:has(td.fail) td,
+.receipt-table tbody tr:has(td.fail):has(a[href*="stack=glazyr"]) td {
+  background: color-mix(in srgb, var(--loss) 10%, var(--bg));
+}
+table tbody tr:has(td.fail) td:first-child,
+.receipt-table tbody tr:has(td.fail):has(a[href*="stack=glazyr"]) td:first-child {
+  box-shadow: inset 3px 0 0 var(--loss);
+}
+
+.savings { font-size: 0.82rem; color: var(--muted); padding: 0.2rem 0.9rem 0.5rem 0.9rem; }
+
+.note { font-size: 0.82rem; color: var(--muted); margin-bottom: 1.25rem; }
 
 .run-selector { margin-top: 1.5rem; }
-.run-link {
-  display: inline-block;
-  font-size: 0.85rem;
-  color: var(--muted);
-  text-decoration: none;
-  padding: 0.25rem 0;
-  margin-right: 1rem;
-}
-.run-link:hover { color: var(--text); }
+.run-link { display: inline-block; font-size: 0.85rem; color: var(--muted); text-decoration: none; padding: 0.25rem 0; margin-right: 1rem; }
+.run-link:hover { color: var(--text); opacity: 1; }
 .run-link.current { color: var(--accent); font-weight: 600; }
 
-/* ── Trace page ──────────────────────────────────────────────────────────── */
+/* ── Trace page (incl. Session Stitch) ───────────────────────────────────── */
 
 .tab-bar { display: flex; gap: 0.25rem; margin-bottom: 1rem; }
 
@@ -298,13 +348,12 @@ tr:hover td { background: color-mix(in srgb, var(--accent) 4%, transparent); }
   color: var(--muted);
   text-decoration: none;
   padding: 0.3rem 0.9rem;
-  border-radius: 6px;
+  border-radius: 4px;
   font-size: 0.9rem;
   background: var(--surface);
   border: 1px solid var(--border);
-  transition: color 0.15s, border-color 0.15s;
 }
-.tab:hover { color: var(--text); }
+.tab:hover { color: var(--text); opacity: 1; }
 .tab.active { color: var(--text); border-color: var(--accent); font-weight: 600; }
 
 .trace-summary {
@@ -317,11 +366,13 @@ tr:hover td { background: color-mix(in srgb, var(--accent) 4%, transparent); }
   margin-bottom: 0.75rem;
   border-bottom: 1px solid var(--border);
 }
-.trace-summary strong { color: var(--text); }
+.trace-summary strong { color: var(--accent); }
 
-.trace-table .tool-name { font-family: var(--mono); font-size: 0.8rem; color: var(--accent); }
+.trace-table .tool-name { font-family: var(--mono); font-size: 0.8rem; color: var(--text); }
 
 .totals-row td { background: var(--surface); border-top: 2px solid var(--border); }
+
+.rerun { margin-top: 0.5rem; display: flex; gap: 1rem; align-items: center; }
 
 /* ── History page ────────────────────────────────────────────────────────── */
 
@@ -331,33 +382,37 @@ tr:hover td { background: color-mix(in srgb, var(--accent) 4%, transparent); }
 
 /* ── About page ──────────────────────────────────────────────────────────── */
 
+/* The documented losing case: amber, a loss. */
 .note-box {
-  background: color-mix(in srgb, var(--gold) 8%, var(--surface));
-  border: 1px solid color-mix(in srgb, var(--gold) 25%, var(--border));
-  border-radius: 8px;
+  background: color-mix(in srgb, var(--loss) 8%, var(--surface));
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--loss);
+  border-radius: 6px;
   padding: 1rem 1.25rem;
   font-size: 0.9rem;
   margin: 1rem 0 1.5rem;
 }
+.note-box strong { color: var(--loss); }
 
 .formula {
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: 6px;
+  border-radius: 4px;
   padding: 0.75rem 1rem;
   font-family: var(--mono);
   font-size: 0.9rem;
   margin: 0.5rem 0 1rem;
   display: inline-block;
+  color: var(--text);
 }
 
 .license { color: var(--muted); font-size: 0.82rem; margin-top: 2rem; }
 
-pre code { font-family: var(--mono); font-size: 0.85rem; }
-code { font-family: var(--mono); font-size: 0.85em; color: var(--accent); }
+/* ── Narrow screens: keep the strip clear of the content ─────────────────── */
 
-ul { padding-left: 1.25rem; margin-bottom: 1rem; }
-li { margin-bottom: 0.3rem; font-size: 0.95rem; }
-
-a { color: var(--accent); }
-a:hover { opacity: 0.8; }
+@media (max-width: 760px) {
+  .kanji-strip { width: 2.5rem; font-size: 2rem; }
+  header { padding-left: 3.5rem; gap: 1rem; flex-wrap: wrap; }
+  main { padding-left: 3.5rem; padding-right: 1rem; }
+  .kanji-hero { font-size: 2rem; }
+}
