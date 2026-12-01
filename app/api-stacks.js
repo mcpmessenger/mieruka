@@ -155,7 +155,10 @@ export function mountStackApi(app, opts = {}) {
       let out;
       try { out = await runner({ stackId, scenarioId, model, receiptId }); } catch (e) { out = { ok: false, error: e.message }; }
       const done = { ...rec, finishedAt: new Date().toISOString() };
-      if (out.ok) Object.assign(done, { status: 'done', receipt: out.receipt, result: out.result ?? null });
+      if (out.ok) {
+        const { _scenarioContext, ...slim } = out.result ?? {};   // keep the trace, drop page text
+        Object.assign(done, { status: 'done', receipt: out.receipt, result: out.result ? slim : null });
+      }
       else Object.assign(done, { status: 'failed', error: out.error });
       upsert(done);
     }).catch(() => {});

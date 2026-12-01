@@ -416,3 +416,23 @@ table tbody tr:has(td.fail) td:first-child,
   main { padding-left: 3.5rem; padding-right: 1rem; }
   .kanji-hero { font-size: 2rem; }
 }
+
+/* ── Stacks page and stack picker ─────────────────────────────────────────── */
+input[type="text"], textarea {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  color: var(--text);
+  padding: 0.4rem 0.75rem;
+  border-radius: 4px;
+  font-size: 0.9rem;
+  font-family: var(--font);
+  min-width: 220px;
+}
+textarea { width: 100%; font-family: var(--mono); font-size: 0.8rem; resize: vertical; }
+input[type="text"]:focus, textarea:focus, select:focus { outline: none; border-color: var(--accent); }
+.field.wide { flex: 1 1 260px; }
+.field.wide input { width: 100%; }
+.stack-form .field { margin-bottom: 1rem; }
+.form-actions { display: flex; align-items: center; gap: 1rem; margin-bottom: 2rem; }
+.stacks-table td.break { word-break: break-all; }
+.stacks-table { margin-bottom: 2rem; }

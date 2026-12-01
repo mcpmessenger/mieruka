@@ -97,6 +97,8 @@
     startBtn.addEventListener('click', () => {
       const scenarioId = document.getElementById('scenario').value;
       const model      = document.getElementById('model').value;
+      const stackId    = document.getElementById('stack')?.value ?? '';
+      if (stackId) return runRegistryStack(stackId, scenarioId, model);
 
       progressEl.classList.remove('hidden');
       doneEl.classList.add('hidden');
@@ -111,6 +113,38 @@
         startBtn.disabled = false;
       });
     });
+    // One stack through the registry: POST /api/runs, poll the receipt.
+    async function runRegistryStack(stackId, scenarioId, model) {
+      progressEl.classList.remove('hidden');
+      doneEl.classList.add('hidden');
+      startBtn.disabled = true;
+      logEl.textContent = 'Starting ' + stackId + ' on ' + scenarioId.toUpperCase() + '...\n';
+      Object.values(tokenEls).forEach(el => { if (el) el.textContent = '\u2014'; });
+      try {
+        const res = await fetch('/api/runs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ stackId, scenarioId, model }) });
+        const body = await res.json();
+        if (res.status !== 202) throw new Error(body.error?.message ?? 'HTTP ' + res.status);
+        const id = body.receiptId;
+        for (let i = 0; i < 400; i++) {
+          await new Promise(r => setTimeout(r, 1500));
+          const st = await (await fetch('/api/runs/' + id)).json();
+          if (st.status === 'running') continue;
+          if (st.status === 'failed') logEl.textContent += 'Run failed: ' + (st.error ?? 'unknown error') + '\n';
+          const rcRes = await fetch('/api/receipts/' + id);
+          const rc = await rcRes.json();
+          const sr = rc.stacks && rc.stacks[0];
+          if (sr) {
+            logEl.textContent += '[' + sr.stack + '] tokens:' + sr.tokensTotal + ' ' + (sr.success ? 'PASS' : 'FAIL') + ' latency:' + sr.latencyMs + 'ms\n';
+            viewLink.href = '/receipt?runId=' + id;
+            doneEl.classList.remove('hidden');
+          }
+          break;
+        }
+      } catch (err) {
+        logEl.textContent += 'Error: ' + err.message + '\n';
+      }
+      startBtn.disabled = false;
+    }
     function handleMessage(msg) {
       if (msg.type === 'progress') {
         logEl.textContent += msg.line + '\n';
@@ -154,6 +188,49 @@
     }
   }
 
+  // ── Stacks page: register and delete ──────────────────────────────────────────
+  const stackForm = document.getElementById('stack-form');
+  if (stackForm) {
+    const status = document.getElementById('sf-status');
+    const submit = document.getElementById('sf-submit');
+    const transportSel = document.getElementById('sf-transport');
+    transportSel.addEventListener('change', () => {
+      document.getElementById('sf-url').placeholder = transportSel.value === 'http' ? 'http://localhost:8931/mcp' : 'npx';
+    });
+    stackForm.addEventListener('submit', async ev => {
+      ev.preventDefault();
+      status.className = 'muted';
+      status.textContent = 'Connecting and checking the tool map...';
+      submit.disabled = true;
+      try {
+        const v = n => document.getElementById(n).value.trim();
+        const body = { name: v('sf-name'), transport: transportSel.value };
+        if (body.transport === 'http') body.url = v('sf-url');
+        else { body.command = v('sf-url'); body.args = v('sf-args') ? v('sf-args').split(/\s+/) : []; }
+        body.headers = v('sf-headers').split('\n').map(l => l.trim()).filter(Boolean).map(l => {
+          const [left, prefix] = l.split('|');
+          const [name, env] = left.split('=');
+          return { name: (name || '').trim(), env: (env || '').trim(), ...(prefix ? { prefix } : {}) };
+        });
+        try { body.toolMap = JSON.parse(document.getElementById('sf-toolmap').value); }
+        catch (e) { throw new Error('The tool map is not valid JSON: ' + e.message); }
+        const res = await fetch('/api/stacks', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+        const out = await res.json();
+        if (!res.ok) { status.className = 'fail'; status.textContent = (out.error?.code ? out.error.code + ': ' : '') + (out.error?.message ?? 'HTTP ' + res.status); }
+        else { status.textContent = 'Registered ' + out.stack.id + '.'; window.location.reload(); }
+      } catch (err) {
+        status.className = 'fail';
+        status.textContent = err.message;
+      }
+      submit.disabled = false;
+    });
+    document.querySelectorAll('.stack-delete').forEach(btn => btn.addEventListener('click', async () => {
+      if (!window.confirm('Delete stack ' + btn.dataset.id + '?')) return;
+      const res = await fetch('/api/stacks/' + encodeURIComponent(btn.dataset.id), { method: 'DELETE' });
+      if (res.ok) window.location.reload();
+      else { const out = await res.json().catch(() => ({})); status.className = 'fail'; status.textContent = out.error?.message ?? 'Delete failed'; }
+    }));
+  }
   // ── History page: client-side column sorting ─────────────────────────────────
   const histTable = document.querySelector('.history-table.sortable');
   if (histTable) {

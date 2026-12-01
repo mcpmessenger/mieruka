@@ -27,6 +27,8 @@ import {
 
 import { computeReceipt, loadConfig, loadResults } from '../harness/reporter.js';
 import { mountStackApi } from './api-stacks.js';
+import { loadStacks } from '../harness/registry/store.js';
+import { getPresets } from '../harness/registry/presets.js';
 import { SCENARIO_ORDER, parseRunId, latestRunPerScenario, hasGlazyrLoss } from './lib.js';
 
 const __dirname   = path.dirname(fileURLToPath(import.meta.url));
@@ -40,7 +42,15 @@ const config = loadConfig(CONFIG_FILE);
 
 app.use(express.json());
 app.use(express.static(path.join(__dirname, 'dashboard')));
-mountStackApi(app, { config });   // bring-your-own-stack endpoints (stacks, registry runs, receipts)
+const stackApi = mountStackApi(app, { config });   // bring-your-own-stack endpoints (stacks, registry runs, receipts)
+
+/** A registry run shaped like a runs.json entry, so the receipt and trace views can render it. */
+function registryRun(id) {
+  if (!id) return null;
+  const r = stackApi.readRuns().find(x => x.receiptId === id);
+  if (!r?.receipt) return null;
+  return { runId: r.receiptId, scenarioId: r.scenarioId, model: r.model, startedAt: r.startedAt, receipt: r.receipt, results: r.result ? [r.result] : [], registry: true };
+}
 
 // ── State helpers ─────────────────────────────────────────────────────────────
 
@@ -149,6 +159,7 @@ app.post('/api/run', (req, res) => {
 app.get('/',          (_req, res) => res.send(renderRun()));
 app.get('/receipt',   (req, res)  => res.send(renderReceipt(req.query.runId)));
 app.get('/trace',     (req, res)  => res.send(renderTrace(req.query.runId, req.query.stack)));
+app.get('/stacks',    (_req, res) => res.send(renderStacks()));
 app.get('/history',   (_req, res) => res.send(renderHistory()));
 app.get('/about',     (_req, res) => res.send(renderAbout()));
 
@@ -159,6 +170,7 @@ const NAV = `
   <a href="/">Run</a>
   <a href="/receipt">Receipt</a>
   <a href="/trace">Trace</a>
+  <a href="/stacks">Stacks</a>
   <a href="/history">History</a>
   <a href="/about">About</a>
 </nav>`;
@@ -213,6 +225,10 @@ function renderRun() {
     `<option value="${m}"${m === config.defaultModel ? ' selected' : ''}>${m}</option>`
   ).join('');
 
+  let stackList = getPresets();
+  try { stackList = loadStacks(); } catch { /* fall back to presets */ }
+  const stackOpts = '<option value="">All built-in stacks (three-way benchmark)</option>' +
+    stackList.map(st => `<option value="${escHtml(st.id)}">${escHtml(st.name)}${st.builtin ? '' : ' (registered)'}</option>`).join('');
   return page('Run', `
     <h1>Benchmark Run</h1>
     <p class="subtitle">Run the same task through Glazyr, Playwright MCP, and raw CDP — count every token.</p>
@@ -221,6 +237,10 @@ function renderRun() {
       <div class="field">
         <label for="scenario">Scenario</label>
         <select id="scenario">${scenarioOpts}</select>
+      </div>
+      <div class="field">
+        <label for="stack">Stack</label>
+        <select id="stack">${stackOpts}</select>
       </div>
       <div class="field">
         <label for="model">Model</label>
@@ -264,7 +284,7 @@ function renderReceipt(runId) {
   let run;
 
   if (runId) {
-    run = state.runs.find(r => r.runId === runId);
+    run = state.runs.find(r => r.runId === runId) ?? registryRun(runId);
   } else {
     // Show latest run overall
     run = state.runs.slice().sort((a, b) => b.startedAt.localeCompare(a.startedAt))[0];
@@ -333,7 +353,7 @@ function renderReceipt(runId) {
 
     <div class="run-selector">
       <h2>Other runs for this scenario</h2>
-      ${buildRunSelector(state.runs, sc, run.runId)}
+      ${buildRunSelector(run.registry ? [] : state.runs, sc, run.runId)}
     </div>
   `);
 }
@@ -369,7 +389,7 @@ function buildRunSelector(runs, scenarioId, currentRunId) {
 
 function renderTrace(runId, stack) {
   const state = readState();
-  let run = runId ? state.runs.find(r => r.runId === runId) : null;
+  let run = runId ? state.runs.find(r => r.runId === runId) ?? registryRun(runId) : null;
   if (!run) run = state.runs.slice().sort((a, b) => b.startedAt.localeCompare(a.startedAt))[0];
 
   const availableStacks = run ? (run.results ?? []).map(r => r.stack) : [];
@@ -435,13 +455,88 @@ function renderTrace(runId, stack) {
       </tfoot>
     </table>
 
-    <div class="rerun">
+    ${run.registry ? '' : `<div class="rerun">
       <button class="btn-primary rerun-btn" data-scenario="${run.scenarioId}" data-model="${escHtml(run.model)}">↺ Rerun same task, same model</button>
       <span id="rerun-status" class="muted"></span>
-    </div>
+    </div>`}
   `);
 }
 
+// ── Stacks page (bring your own stack) ─────────────────────────────────────────
+function renderStacks() {
+  let stacks = getPresets();
+  let loadError = '';
+  try { stacks = loadStacks(); } catch (e) { loadError = e.message; }
+  const where = st => st.transport === 'http' ? st.url : st.transport === 'stdio' ? [st.command, ...(st.args ?? [])].join(' ') : 'built-in driver';
+  const rows = stacks.map(st => {
+    const status = st.builtin
+      ? '<td>built-in</td>'
+      : `<td class="pass">${st.validation?.status === 'valid' ? 'VALID' : 'UNCHECKED'}</td>`;
+    const toolCount = st.validation?.toolCount;
+    const action = st.builtin
+      ? '<span class="muted">preset</span>'
+      : `<button class="btn-secondary sm stack-delete" data-id="${escHtml(st.id)}">Delete</button>`;
+    return `
+    <tr>
+      <td><strong>${escHtml(st.name)}</strong>${st.builtin ? ' <span class="badge">preset</span>' : ''}<div class="muted"><code>${escHtml(st.id)}</code></div></td>
+      <td>${escHtml(st.transport)}</td>
+      <td class="break"><code>${escHtml(where(st))}</code></td>
+      ${status}
+      <td class="num">${toolCount ?? '—'}</td>
+      <td>${action}</td>
+    </tr>`;
+  }).join('');
+  let recent = [];
+  try { recent = stackApi.readRuns().slice().reverse().slice(0, 10); } catch { /* none */ }
+  const recentRows = recent.map(r => {
+    const sr = r.receipt?.stacks?.[0];
+    const result = r.status === 'done' ? `<td class="${sr?.success ? 'pass' : 'fail'}">${sr?.success ? 'PASS' : 'FAIL'}</td>` : `<td class="${r.status === 'failed' ? 'fail' : 'muted'}">${escHtml(r.status.toUpperCase())}</td>`;
+    const link = r.receipt ? `<a href="/receipt?runId=${escHtml(r.receiptId)}" class="btn-secondary sm">Receipt</a>` : '';
+    return `
+    <tr>
+      <td>${escHtml(r.stackId)}</td>
+      <td>${escHtml(String(r.scenarioId ?? '').toUpperCase())}</td>
+      ${result}
+      <td class="num">${sr ? sr.tokensTotal.toLocaleString() : '—'}</td>
+      <td class="break muted">${r.error ? escHtml(r.error) : ''}</td>
+      <td>${link}</td>
+    </tr>`;
+  }).join('');
+  const template = JSON.stringify(getPresets().find(p => p.id === 'playwright').toolMap, null, 2);
+  return page('Stacks', `
+    <h1>Stacks</h1>
+    <p class="subtitle">Run Mieruka's scenarios against your own MCP server. A stack is configuration: an endpoint and a map from the six verbs (navigate, read, click, type, submit, extract) to that server's tools.</p>
+    ${loadError ? `<p class="fail">Could not read the stack registry: ${escHtml(loadError)}</p>` : ''}
+    <table class="receipt-table stacks-table">
+      <thead><tr><th>Stack</th><th>Transport</th><th>Endpoint</th><th>Validation</th><th>Tools</th><th></th></tr></thead>
+      <tbody>${rows}</tbody>
+    </table>
+    <h2>Register a stack</h2>
+    <form id="stack-form" class="stack-form" autocomplete="off">
+      <div class="run-controls">
+        <div class="field"><label for="sf-name">Name</label><input id="sf-name" name="name" type="text" maxlength="60" required></div>
+        <div class="field"><label for="sf-transport">Transport</label>
+          <select id="sf-transport" name="transport"><option value="http">http</option><option value="stdio">stdio (local only)</option></select></div>
+        <div class="field wide"><label for="sf-url">URL (http) or command (stdio)</label><input id="sf-url" name="url" type="text" placeholder="http://localhost:8931/mcp" required></div>
+        <div class="field wide"><label for="sf-args">Args (stdio, space separated)</label><input id="sf-args" name="args" type="text"></div>
+      </div>
+      <div class="field"><label for="sf-headers">Headers (one per line: <code>Header-Name=ENV_VAR_NAME</code>, optional <code>|Bearer </code> prefix). Names of environment variables only, never the secret.</label>
+        <textarea id="sf-headers" name="headers" rows="2" spellcheck="false"></textarea></div>
+      <div class="field"><label for="sf-toolmap">Tool map (JSON)</label>
+        <textarea id="sf-toolmap" name="toolMap" rows="16" spellcheck="false">${escHtml(template)}</textarea></div>
+      <div class="form-actions">
+        <button type="submit" class="btn-primary" id="sf-submit">Validate and register</button>
+        <span id="sf-status" class="muted" role="status"></span>
+      </div>
+    </form>
+    <h2>Recent registry runs</h2>
+    <table class="receipt-table stacks-table">
+      <thead><tr><th>Stack</th><th>Scenario</th><th>Result</th><th>Tokens</th><th>Reason</th><th></th></tr></thead>
+      <tbody>${recentRows || '<tr><td colspan="6" class="muted">No registry runs yet. Pick a stack on the <a href="/">Run</a> page.</td></tr>'}</tbody>
+    </table>
+    <p class="note">Registry runs speak the six verbs only, so scenarios S1 and S4 are available. Built-in three-way runs on the Run page are unchanged.</p>
+  `);
+}
 // ── History page ──────────────────────────────────────────────────────────────
 
 function renderHistory() {
