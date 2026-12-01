@@ -26,6 +26,7 @@ import {
 } from 'fs';
 
 import { computeReceipt, loadConfig, loadResults } from '../harness/reporter.js';
+import { mountStackApi } from './api-stacks.js';
 import { SCENARIO_ORDER, parseRunId, latestRunPerScenario, hasGlazyrLoss } from './lib.js';
 
 const __dirname   = path.dirname(fileURLToPath(import.meta.url));
@@ -39,6 +40,7 @@ const config = loadConfig(CONFIG_FILE);
 
 app.use(express.json());
 app.use(express.static(path.join(__dirname, 'dashboard')));
+mountStackApi(app, { config });   // bring-your-own-stack endpoints (stacks, registry runs, receipts)
 
 // ── State helpers ─────────────────────────────────────────────────────────────
 
