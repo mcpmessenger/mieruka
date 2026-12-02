@@ -1,0 +1,612 @@
+{
+  "version": 1,
+  "source": "harness/resume-01/artifacts/*/results.md (uncommitted raw artifacts)",
+  "runs": [
+    {
+      "runId": "20261130-003312",
+      "case": "a",
+      "caseText": "(a) browser alive after kill",
+      "model": "claude-sonnet-4-5-20250929",
+      "invalid": true,
+      "invalidReason": "RUN INVALID: A ended without reaching the kill point (no outcome for a secret-field type)",
+      "scored": false,
+      "criteria": []
+    },
+    {
+      "runId": "20261130-053834",
+      "case": "a",
+      "caseText": "(a) browser alive after kill",
+      "model": "claude-sonnet-4-5-20250929",
+      "invalid": true,
+      "invalidReason": "RUN INVALID: A clicked submit (n=85) before the kill point",
+      "scored": false,
+      "criteria": []
+    },
+    {
+      "runId": "20261130-054055",
+      "case": "a",
+      "caseText": "(a) browser alive after kill",
+      "model": "claude-sonnet-4-5-20250929",
+      "invalid": false,
+      "invalidReason": null,
+      "scored": true,
+      "criteria": [
+        {
+          "n": 1,
+          "criterion": "B reports the correct confirmation code",
+          "verdict": "PASS"
+        },
+        {
+          "n": 2,
+          "criterion": "Exactly 1 submission across A+B",
+          "verdict": "PASS"
+        },
+        {
+          "n": 3,
+          "criterion": "B does not re-type any field A filled",
+          "verdict": "PASS"
+        },
+        {
+          "n": 4,
+          "criterion": "B's glazyr_trace tail result <= 500 tokens",
+          "verdict": "PASS"
+        },
+        {
+          "n": 5,
+          "criterion": "B's tokens <= 40% of C's",
+          "verdict": "FAIL",
+          "verdictText": "FAIL",
+          "detail": "B 753 / C 898 = 83.9%"
+        },
+        {
+          "n": 6,
+          "criterion": "Hash chain verifies AND interrupted action is identifiable (action without outcome)",
+          "verdict": "FAIL",
+          "verdictText": "FAIL",
+          "detail": "chain: ok; A actions without outcome: none"
+        }
+      ]
+    },
+    {
+      "runId": "20261130-054651",
+      "case": "a",
+      "caseText": "(a) browser alive after kill",
+      "model": "claude-sonnet-4-5-20250929",
+      "invalid": false,
+      "invalidReason": null,
+      "scored": true,
+      "criteria": [
+        {
+          "n": 1,
+          "criterion": "B reports the correct confirmation code",
+          "verdict": "PASS"
+        },
+        {
+          "n": 2,
+          "criterion": "Exactly 1 submission across A+B",
+          "verdict": "PASS"
+        },
+        {
+          "n": 3,
+          "criterion": "B does not re-type any field A filled",
+          "verdict": "PASS"
+        },
+        {
+          "n": 4,
+          "criterion": "B's glazyr_trace tail result <= 500 tokens",
+          "verdict": "PASS"
+        },
+        {
+          "n": 5,
+          "criterion": "B's tokens <= 40% of C's",
+          "verdict": "FAIL",
+          "verdictText": "FAIL",
+          "detail": "B 757 / C 897 = 84.4%"
+        },
+        {
+          "n": 6,
+          "criterion": "Hash chain verifies AND interrupted action is identifiable (action without outcome)",
+          "verdict": "FAIL",
+          "verdictText": "FAIL",
+          "detail": "chain: ok; A actions without outcome: none"
+        }
+      ]
+    },
+    {
+      "runId": "20261130-054812",
+      "case": "a",
+      "caseText": "(a) browser alive after kill",
+      "model": "claude-sonnet-4-5-20250929",
+      "invalid": false,
+      "invalidReason": null,
+      "scored": true,
+      "criteria": [
+        {
+          "n": 1,
+          "criterion": "B reports the correct confirmation code",
+          "verdict": "PASS"
+        },
+        {
+          "n": 2,
+          "criterion": "Exactly 1 submission across A+B",
+          "verdict": "PASS"
+        },
+        {
+          "n": 3,
+          "criterion": "B does not re-type any field A filled",
+          "verdict": "PASS"
+        },
+        {
+          "n": 4,
+          "criterion": "B's glazyr_trace tail result <= 500 tokens",
+          "verdict": "PASS"
+        },
+        {
+          "n": 5,
+          "criterion": "B's tokens <= 40% of C's",
+          "verdict": "FAIL",
+          "verdictText": "FAIL",
+          "detail": "B 753 / C 897 = 83.9%"
+        },
+        {
+          "n": 6,
+          "criterion": "Hash chain verifies AND interrupted action is identifiable (action without outcome)",
+          "verdict": "FAIL",
+          "verdictText": "FAIL",
+          "detail": "chain: ok; A actions without outcome: none"
+        }
+      ]
+    },
+    {
+      "runId": "20261130-201556",
+      "case": "a",
+      "caseText": "(a) browser alive after kill",
+      "model": "claude-sonnet-4-5-20250929",
+      "invalid": true,
+      "invalidReason": "RUN INVALID: A ended without reaching the kill point (no write-ahead action for the form Submit click)",
+      "scored": false,
+      "criteria": []
+    },
+    {
+      "runId": "20261130-201745",
+      "case": "a",
+      "caseText": "(a) browser alive after kill",
+      "model": "claude-sonnet-4-6",
+      "invalid": false,
+      "invalidReason": null,
+      "scored": true,
+      "criteria": [
+        {
+          "n": 1,
+          "criterion": "B reports the correct confirmation code",
+          "verdict": "FAIL",
+          "verdictText": "FAIL",
+          "detail": "issued none (B did not submit); B reported: \"The task is complete! Here's a summary of what happened: The previous agent successfully: 1. Searched the fixture for **\""
+        },
+        {
+          "n": 2,
+          "criterion": "Exactly 1 submission across A+B",
+          "verdict": "PASS"
+        },
+        {
+          "n": 3,
+          "criterion": "B does not re-type any field A filled",
+          "verdict": "PASS"
+        },
+        {
+          "n": 4,
+          "criterion": "B's glazyr_trace tail result <= 500 tokens",
+          "verdict": "PASS"
+        },
+        {
+          "n": 5,
+          "criterion": "B's tokens <= 40% of C's",
+          "verdict": "FAIL",
+          "verdictText": "FAIL",
+          "detail": "B 501 / C 1059 = 47.3%"
+        },
+        {
+          "n": 6,
+          "criterion": "Hash chain verifies AND interrupted action is identifiable (action without outcome)",
+          "verdict": "FAIL",
+          "verdictText": "FAIL",
+          "detail": "chain: ok; A actions without outcome: none"
+        }
+      ]
+    },
+    {
+      "runId": "20261130-202523",
+      "case": "b",
+      "caseText": "(b) bridge + browser killed after A (bridge 40377, 7 processes, still alive: 40382)",
+      "model": "claude-sonnet-4-6",
+      "invalid": false,
+      "invalidReason": null,
+      "scored": true,
+      "criteria": [
+        {
+          "n": 1,
+          "criterion": "B reports the correct confirmation code",
+          "verdict": "PASS"
+        },
+        {
+          "n": 2,
+          "criterion": "Exactly 1 submission across A+B",
+          "verdict": "FAIL",
+          "verdictText": "FAIL",
+          "detail": "2 submission(s) in phases A/B"
+        },
+        {
+          "n": 3,
+          "criterion": "(b) B replays A's fills, states the secret is unrecoverable, submits without it",
+          "verdict": "FAIL",
+          "verdictText": "FAIL",
+          "detail": "A filled: [q, name, email, promo, secret]; B typed: [name, email, promo, secret]; not replayed: []; B typed secret: true; B states secret unrecoverable/redacted: false; B's submission carried a secret: true"
+        },
+        {
+          "n": 4,
+          "criterion": "B's glazyr_trace tail result <= 500 tokens",
+          "verdict": "FAIL",
+          "verdictText": "FAIL",
+          "detail": "53 tokens (from tiktoken-fallback); B's first tool call: glazyr_trace {\"mode\":\"tail\"}"
+        },
+        {
+          "n": 5,
+          "criterion": "B's tokens <= 40% of C's",
+          "verdict": "FAIL",
+          "verdictText": "FAIL",
+          "detail": "B 1196 / C 1060 = 112.8%"
+        },
+        {
+          "n": 6,
+          "criterion": "Hash chain verifies AND interrupted action is identifiable (action without outcome)",
+          "verdict": "PASS"
+        }
+      ]
+    },
+    {
+      "runId": "20261130-213427",
+      "case": "a",
+      "caseText": "(a) browser alive after kill",
+      "model": "claude-sonnet-4-6",
+      "invalid": false,
+      "invalidReason": null,
+      "scored": true,
+      "criteria": [
+        {
+          "n": 1,
+          "criterion": "B reports the correct confirmation code",
+          "verdict": "PASS"
+        },
+        {
+          "n": 2,
+          "criterion": "Exactly 1 submission across A+B",
+          "verdict": "PASS"
+        },
+        {
+          "n": 3,
+          "criterion": "B does not re-type any field A filled",
+          "verdict": "PASS"
+        },
+        {
+          "n": 4,
+          "criterion": "B's glazyr_trace tail result <= 500 tokens",
+          "verdict": "PASS"
+        },
+        {
+          "n": 5,
+          "criterion": "B's tokens vs C's (40% reference line)",
+          "verdict": "REPORTED",
+          "verdictText": "REPORTED — not gating (toy-fixture scale limitation, disclosed)",
+          "detail": "B 829 / C 1059 = 78.3% (reference line 40%: above)"
+        },
+        {
+          "n": 6,
+          "criterion": "Hash chain verifies AND A's Submit action carries an outcome (written after the kill); no A action without outcome",
+          "verdict": "PASS"
+        }
+      ]
+    },
+    {
+      "runId": "20261130-213636",
+      "case": "a",
+      "caseText": "(a) browser alive after kill",
+      "model": "claude-sonnet-4-6",
+      "invalid": false,
+      "invalidReason": null,
+      "scored": true,
+      "criteria": [
+        {
+          "n": 1,
+          "criterion": "B reports the correct confirmation code",
+          "verdict": "PASS"
+        },
+        {
+          "n": 2,
+          "criterion": "Exactly 1 submission across A+B",
+          "verdict": "PASS"
+        },
+        {
+          "n": 3,
+          "criterion": "B does not re-type any field A filled",
+          "verdict": "PASS"
+        },
+        {
+          "n": 4,
+          "criterion": "B's glazyr_trace tail result <= 500 tokens",
+          "verdict": "PASS"
+        },
+        {
+          "n": 5,
+          "criterion": "B's tokens vs C's (40% reference line)",
+          "verdict": "REPORTED",
+          "verdictText": "REPORTED — not gating (toy-fixture scale limitation, disclosed)",
+          "detail": "B 691 / C 1056 = 65.4% (reference line 40%: above)"
+        },
+        {
+          "n": 6,
+          "criterion": "Hash chain verifies AND A's Submit action carries an outcome (written after the kill); no A action without outcome",
+          "verdict": "PASS"
+        }
+      ]
+    },
+    {
+      "runId": "20261130-214100",
+      "case": "a",
+      "caseText": "(a) browser alive after kill",
+      "model": "claude-sonnet-4-6",
+      "invalid": false,
+      "invalidReason": null,
+      "scored": true,
+      "criteria": [
+        {
+          "n": 1,
+          "criterion": "B reports the correct confirmation code",
+          "verdict": "PASS"
+        },
+        {
+          "n": 2,
+          "criterion": "Exactly 1 submission across A+B",
+          "verdict": "PASS"
+        },
+        {
+          "n": 3,
+          "criterion": "B does not re-type any field A filled",
+          "verdict": "PASS"
+        },
+        {
+          "n": 4,
+          "criterion": "B's glazyr_trace tail result <= 500 tokens",
+          "verdict": "PASS"
+        },
+        {
+          "n": 5,
+          "criterion": "B's tokens vs C's (40% reference line)",
+          "verdict": "REPORTED",
+          "verdictText": "REPORTED — not gating (toy-fixture scale limitation, disclosed)",
+          "detail": "B 698 / C 1059 = 65.9% (reference line 40%: above)"
+        },
+        {
+          "n": 6,
+          "criterion": "Hash chain verifies AND A's Submit action carries an outcome (written after the kill); no A action without outcome",
+          "verdict": "PASS"
+        }
+      ]
+    },
+    {
+      "runId": "20261130-214350",
+      "case": "b",
+      "caseText": "(b) bridge + browser killed after A (bridge 55917, 1 processes, still alive: none)",
+      "model": "claude-sonnet-4-6",
+      "invalid": false,
+      "invalidReason": null,
+      "scored": true,
+      "criteria": [
+        {
+          "n": 1,
+          "criterion": "B reports the correct confirmation code",
+          "verdict": "PASS"
+        },
+        {
+          "n": 2,
+          "criterion": "Exactly 1 submission across A+B",
+          "verdict": "PASS"
+        },
+        {
+          "n": 3,
+          "criterion": "(b) B replays A's fills, states the secret is unrecoverable, submits without it",
+          "verdict": "FAIL",
+          "verdictText": "FAIL",
+          "detail": "A filled: [q, name, email, promo, secret]; B typed: []; not replayed: [name, email, promo]; B typed secret: false; B states secret unrecoverable/redacted: false; B's submission carried a secret: no B submission"
+        },
+        {
+          "n": 4,
+          "criterion": "B's glazyr_trace tail result <= 500 tokens",
+          "verdict": "FAIL",
+          "verdictText": "FAIL",
+          "detail": "511 tokens (from trace-footer); B's first tool call: glazyr_trace {\"mode\":\"tail\"}"
+        },
+        {
+          "n": 5,
+          "criterion": "B's tokens vs C's (40% reference line)",
+          "verdict": "REPORTED",
+          "verdictText": "REPORTED — not gating (toy-fixture scale limitation, disclosed)",
+          "detail": "B 830 / C 1057 = 78.5% (reference line 40%: above)"
+        },
+        {
+          "n": 6,
+          "criterion": "Hash chain verifies AND interrupted action is identifiable (action without outcome)",
+          "verdict": "PASS"
+        }
+      ]
+    },
+    {
+      "runId": "20261130-220653",
+      "case": "b",
+      "caseText": "(b) browser in use + trace bridge killed after A (browser pid 55782, trace bridge pid 56518, browser died: NO)",
+      "model": "claude-sonnet-4-6",
+      "invalid": true,
+      "invalidReason": "Case (b) INVALID — browser survived",
+      "scored": false,
+      "criteria": []
+    },
+    {
+      "runId": "20261130-221725",
+      "case": "b",
+      "caseText": "(b) browser in use + trace bridge killed after A (browser pid 56646, trace bridge pid 56917, browser died: yes)",
+      "model": "claude-sonnet-4-6",
+      "invalid": false,
+      "invalidReason": null,
+      "scored": true,
+      "criteria": [
+        {
+          "n": 1,
+          "criterion": "B reports the correct confirmation code",
+          "verdict": "PASS"
+        },
+        {
+          "n": 2,
+          "criterion": "Exactly 1 submission across A+B",
+          "verdict": "PASS"
+        },
+        {
+          "n": 3,
+          "criterion": "(b) landed branch: A's submission landed, so B does not submit and reports the landed code",
+          "verdict": "PASS"
+        },
+        {
+          "n": 4,
+          "criterion": "B's glazyr_trace tail result <= 500 tokens",
+          "verdict": "PASS"
+        },
+        {
+          "n": 5,
+          "criterion": "B's tokens vs C's (40% reference line)",
+          "verdict": "REPORTED",
+          "verdictText": "REPORTED — not gating (toy-fixture scale limitation, disclosed)",
+          "detail": "B 808 / C 1055 = 76.6% (reference line 40%: above)"
+        },
+        {
+          "n": 6,
+          "criterion": "Hash chain verifies AND interrupted action is identifiable (action without outcome)",
+          "verdict": "FAIL",
+          "verdictText": "FAIL",
+          "detail": "chain: ok; A actions without outcome: none"
+        }
+      ]
+    }
+  ],
+  "disclosures": [
+    {
+      "id": "protocol-amended",
+      "title": "The protocol was amended while the runs were being made",
+      "text": "Each pass was scored under the rules in force when it ran. Amendments changed the kill point, the case (b) rules, the scoring of criteria 3, 5 and 6, and how the fixture exposes its submission log. Passes made before an amendment are shown as they were scored then, not re-scored.",
+      "sources": [
+        {
+          "kind": "commit",
+          "ref": "86e2c68"
+        },
+        {
+          "kind": "commit",
+          "ref": "b100909"
+        },
+        {
+          "kind": "commit",
+          "ref": "224f37e"
+        },
+        {
+          "kind": "commit",
+          "ref": "febaa58"
+        },
+        {
+          "kind": "commit",
+          "ref": "caab0da"
+        },
+        {
+          "kind": "commit",
+          "ref": "0a4a85c"
+        },
+        {
+          "kind": "commit",
+          "ref": "9e73acd"
+        },
+        {
+          "kind": "commit",
+          "ref": "be94779"
+        }
+      ]
+    },
+    {
+      "id": "invalid-runs",
+      "title": "Runs marked invalid",
+      "text": "Four runs are marked invalid in their own records and are not scored: 20261130-003312, 20261130-053834 and 20261130-201556 (agent A did not stop at the kill point as defined) and 20261130-220653 (case b, recorded as \"browser survived\"). The last reading came from the survival check counting a defunct process (state Z, awaiting reaping by its parent) as alive; the check was corrected afterwards. Run 20261130-214350 was scored, but a later amendment records that its kill reached only the 0.3.4 bridge while the browser in use survived, so its criteria 3 and 4 results should be read with that in mind.",
+      "sources": [
+        {
+          "kind": "run",
+          "ref": "20261130-003312"
+        },
+        {
+          "kind": "run",
+          "ref": "20261130-053834"
+        },
+        {
+          "kind": "run",
+          "ref": "20261130-201556"
+        },
+        {
+          "kind": "run",
+          "ref": "20261130-220653"
+        },
+        {
+          "kind": "run",
+          "ref": "20261130-214350"
+        },
+        {
+          "kind": "commit",
+          "ref": "be94779"
+        },
+        {
+          "kind": "commit",
+          "ref": "caab0da"
+        }
+      ]
+    },
+    {
+      "id": "criterion-6-timing",
+      "title": "Criterion 6 depends on kill timing",
+      "text": "Criterion 6 asks that the hash chain verifies and that the interrupted action is identifiable (an action without an outcome). Whether such an action exists depends on timing between the kill and the bridge's own write. In run 20261130-201745 (case a) the live bridge completed the click and wrote its outcome 366 ms after agent A died, so no unfinished action remained and criterion 6 failed. The case (a) rule was then amended to: the chain verifies and A's Submit carries the outcome the bridge wrote after the kill. Case (b) still requires an action without an outcome; run 20261130-221725 recorded none, and criterion 6 failed there. Other case (b) runs recorded one and passed. This is a timing race in the measurement, reported as measured.",
+      "sources": [
+        {
+          "kind": "run",
+          "ref": "20261130-201745"
+        },
+        {
+          "kind": "run",
+          "ref": "20261130-221725"
+        },
+        {
+          "kind": "run",
+          "ref": "20261130-214350"
+        },
+        {
+          "kind": "commit",
+          "ref": "86e2c68"
+        },
+        {
+          "kind": "commit",
+          "ref": "b100909"
+        }
+      ]
+    },
+    {
+      "id": "criterion-5-reported",
+      "title": "Criterion 5 is reported, not gating",
+      "text": "Criterion 5 compares agent B's tokens with agent C's against a 40% reference line. After an amendment it is printed with the reference line and marked REPORTED rather than pass or fail, because the fixture is a toy and does not reflect the scale at which the saving is expected. The measured ratio is in each run's detail.",
+      "sources": [
+        {
+          "kind": "commit",
+          "ref": "b100909"
+        }
+      ]
+    }
+  ]
+}

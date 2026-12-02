@@ -1,0 +1,10 @@
+# The public build needs only: app/public, app/state, app/dashboard/style.css, package.json, vercel.json.
+# Everything that can run a benchmark, register a stack or hold a key is kept out of the deployed source.
+/harness
+/.kiro
+/tests
+/docs
+/README.md
+/package-lock.json
+/app/*.js
+/app/dashboard/app.js

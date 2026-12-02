@@ -12,7 +12,9 @@
     "test": "node --experimental-vm-modules node_modules/jest/bin/jest.js --testPathPattern=\"harness/|tests/\"",
     "benchmark": "node harness/index.js",
     "update-baseline": "node harness/index.js --scenario s1 --update-baseline",
-    "seed": "node app/seed-state.js"
+    "seed": "node app/seed-state.js",
+    "public:build": "node app/public/build.js",
+    "public:serve": "node app/public/serve.js"
   },
   "dependencies": {
     "@glazyr/mcp": "0.3.3",
