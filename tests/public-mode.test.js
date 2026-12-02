@@ -11,7 +11,7 @@ import path from 'path';
 import crypto from 'crypto';
 import http from 'http';
 import { fileURLToPath } from 'url';
-import { build } from '../app/public/build.js';
+import { build, vercelConfig, writeVercelOutput } from '../app/public/build.js';
 import { createPublicServer } from '../app/public/serve.js';
 import { loadPublicData } from '../app/public/data.js';
 
@@ -143,11 +143,33 @@ describe('no run capability exists in the public build', () => {
       expect(fs.readFileSync(path.join(ROOT, 'app', 'public', f), 'utf8')).not.toMatch(/writeFile|appendFile|rmSync|unlink|rename|mkdirSync/);
     }
   });
-  test('vercel.json declares no functions, routes or rewrites, and the repo has no api/ directory', () => {
+  test('vercel.json only names the build; the route table comes from the build output', () => {
     const v = JSON.parse(fs.readFileSync(path.join(ROOT, 'vercel.json'), 'utf8'));
-    expect(v.outputDirectory).toBe('public-dist');
-    for (const k of ['functions', 'routes', 'rewrites', 'redirects', 'crons']) expect(v).not.toHaveProperty(k);
+    expect(v.buildCommand).toBe('node app/public/build.js --vercel');
+    for (const k of ['functions', 'routes', 'rewrites', 'redirects', 'crons', 'outputDirectory']) expect(v).not.toHaveProperty(k);
     expect(fs.existsSync(path.join(ROOT, 'api'))).toBe(false);
+  });
+  test('deployed route table: write methods 405 before files, files, then 404 for everything else', () => {
+    const { routes, overrides } = vercelConfig(result.files);
+    const methodRoute = routes.findIndex(r => r.methods);
+    const fsRoute = routes.findIndex(r => r.handle === 'filesystem');
+    expect(methodRoute).toBeGreaterThanOrEqual(0);
+    expect(methodRoute).toBeLessThan(fsRoute);
+    expect(routes[methodRoute]).toMatchObject({ src: '/(.*)', status: 405 });
+    for (const m of ['POST', 'PUT', 'PATCH', 'DELETE']) expect(routes[methodRoute].methods).toContain(m);
+    expect(routes[methodRoute].methods).not.toContain('GET');
+    expect(routes.at(-1)).toEqual({ src: '/(.*)', status: 404, dest: '/404' });
+    expect(fsRoute).toBe(routes.length - 2);
+    expect(routes.some(r => r.dest && /^https?:/.test(r.dest))).toBe(false);   // no proxy to anything
+    expect(overrides['dashboard.html']).toEqual({ path: 'dashboard', contentType: 'text/html; charset=utf-8' });
+    for (const f of result.files.filter(x => x.startsWith('receipts/'))) expect(overrides[f].path).toBe(f.slice(0, -5));
+  });
+  test('the .vercel/output directory holds only static files and the route config, no functions', () => {
+    const dir = path.join(tmp('mieruka-vercel-'), 'output');
+    writeVercelOutput({ outDir: out, files: result.files, vercelDir: dir });
+    expect(fs.existsSync(path.join(dir, 'functions'))).toBe(false);
+    expect(JSON.parse(fs.readFileSync(path.join(dir, 'config.json'), 'utf8')).version).toBe(3);
+    for (const f of walk(path.join(dir, 'static'))) expect(['.html', '.css']).toContain(path.extname(f));
   });
   test('the build refuses to write into the state directory or a non-empty foreign directory', () => {
     expect(() => build({ stateDir: STATE, outDir: path.join(STATE, 'out') })).toThrow(/inside the state directory/);

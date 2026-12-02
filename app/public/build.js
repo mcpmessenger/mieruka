@@ -8,6 +8,12 @@
  * state files and never writes to them.
  *
  * Pages: /  /dashboard  /receipts  /receipts/<id>  and a 404 page.
+ *
+ * With --vercel it also writes .vercel/output (Vercel Build Output API v3) with explicit routes, so the
+ * host's behaviour is defined here and not by its defaults:
+ *   1. GET/HEAD of a built page or asset   -> that file, 200 (clean URLs: /dashboard, /receipts/<id>)
+ *   2. any other method on any path        -> 405 (Allow: GET, HEAD)
+ *   3. anything else                       -> the 404 page with status 404
  */
 import fs from 'fs';
 import path from 'path';
@@ -57,9 +63,53 @@ export function build({ stateDir = DEFAULT_STATE_DIR, outDir = DEFAULT_OUT_DIR, 
   return { files, data };
 }
 
+export const SECURITY_HEADERS = { 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'no-referrer' };
+const WRITE_METHODS = ['POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS', 'CONNECT', 'TRACE'];
+
+/** The route table the host must follow. Exported so tests check exactly what is deployed. */
+export function vercelConfig(files) {
+  const overrides = {};
+  for (const f of files) {
+    if (!f.endsWith('.html') || f === 'index.html') continue;
+    overrides[f] = { path: f.slice(0, -'.html'.length), contentType: 'text/html; charset=utf-8' };
+  }
+  return {
+    version: 3,
+    routes: [
+      { src: '/(.*)', headers: SECURITY_HEADERS, continue: true },
+      { src: '/(.*)', methods: WRITE_METHODS, status: 405, headers: { Allow: 'GET, HEAD' }, dest: '/405' },
+      { src: '/(.*)\\.html', status: 404, dest: '/404' },
+      { handle: 'filesystem' },
+      { src: '/(.*)', status: 404, dest: '/404' },
+    ],
+    overrides,
+  };
+}
+
+/** Copy a finished build into .vercel/output (Build Output API v3). */
+export function writeVercelOutput({ outDir, files, vercelDir }) {
+  fs.rmSync(vercelDir, { recursive: true, force: true });
+  const staticDir = path.join(vercelDir, 'static');
+  for (const f of files) {
+    const target = path.join(staticDir, f);
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.copyFileSync(path.join(outDir, f), target);
+  }
+  // the 405 body (a page, so the route has a file to serve)
+  fs.writeFileSync(path.join(staticDir, '405.html'), '<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><title>Method Not Allowed</title></head><body><p>Method Not Allowed. This site is read-only.</p></body></html>\n');
+  const config = vercelConfig([...files, '405.html']);
+  fs.writeFileSync(path.join(vercelDir, 'config.json'), JSON.stringify(config, null, 2) + '\n');
+  return config;
+}
+
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const arg = (n, d) => { const i = process.argv.indexOf(n); return i !== -1 && process.argv[i + 1] ? process.argv[i + 1] : d; };
   const { files, data } = build({ stateDir: path.resolve(arg('--state', DEFAULT_STATE_DIR)), outDir: path.resolve(arg('--out', DEFAULT_OUT_DIR)) });
   console.log(`public build: ${files.length} files, ${data.receipts.length} receipts -> ${arg('--out', DEFAULT_OUT_DIR)}`);
+  if (process.argv.includes('--vercel')) {
+    const vercelDir = path.join(ROOT, '.vercel', 'output');
+    const config = writeVercelOutput({ outDir: path.resolve(arg('--out', DEFAULT_OUT_DIR)), files, vercelDir });
+    console.log(`vercel output: ${vercelDir} (${config.routes.length} routes, ${Object.keys(config.overrides).length} clean-URL overrides)`);
+  }
   for (const t of data.totals) console.log(`  ${t.label}: ${t.tokens.toLocaleString('en-US')} tokens over ${t.runs} runs`);
 }

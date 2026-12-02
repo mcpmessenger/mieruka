@@ -7,6 +7,7 @@ node_modules/
 # Build output
 dist/
 public-dist/
+.vercel/
 build/
 
 # Playwright MCP snapshot cache (generated at runtime, not source)
