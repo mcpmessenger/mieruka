@@ -6,8 +6,16 @@
  * way it finds an element is by that tree.
  *
  * ── Perception format (the definition of what the agent receives) ───────────────
- * Source: CDP Accessibility.getFullAXTree for the current page. Serialized as plain text,
- * one node per line, in tree order (depth-first, children in the order the tree lists them):
+ * Source: CDP Accessibility.getFullAXTree for the current page, preceded by two metadata header
+ * lines (see "Change 2026-12-02" below):
+ *
+ *     # url: <the page URL>
+ *     # title: "<the page title>"
+ *
+ * Both come from Page.getNavigationHistory (the current entry). The title is a JSON string; an
+ * untitled page is written as "". The header is part of the snapshot text and is counted in the
+ * snapshot's tokens like all other content. After the header, the tree is serialized as plain
+ * text, one node per line, in tree order (depth-first, children in the order the tree lists them):
  *
  *     <indent><index>. <role> "<name>"[ value="<value>"][ [flag]...]
  *
@@ -25,7 +33,13 @@
  *
  *   Nodes the browser flags as ignored are EXCLUDED. An ignored node's own line is omitted;
  *   its children are still visited and keep the depth the ignored node would have had.
- *   Nothing else is added: no header, no URL line, no DOM.
+ *   Nothing else is added: no DOM, no page script output.
+ *
+ * Change 2026-12-02: the two header lines (url, title) were added to the format. Before this date
+ * the snapshot was the tree lines only, with no URL anywhere in it. S1 asks for the page's domain;
+ * the first AX S1 run under the label-named script (receipt 707a6c63-7053-459e-b8eb-27f506f7bfb2)
+ * failed because the tree carries no URL. That receipt is kept as a failed run under the earlier
+ * format. Receipts from before this date were produced without the header.
  *
  * Token counting: every serialized snapshot is counted through counter.recordCdp(), the same
  * path the raw CDP adapter uses (tiktoken cl100k_base). Each click / type / submit is one more
@@ -63,7 +77,7 @@ export const STACK_ID = 'axtree';
 /** Every CDP method this adapter is allowed to send. */
 export const ALLOWED_CDP_METHODS = [
   'Page.enable', 'Accessibility.enable',
-  'Page.navigate', 'Accessibility.getFullAXTree',
+  'Page.navigate', 'Page.getNavigationHistory', 'Accessibility.getFullAXTree',
   'DOM.getBoxModel', 'DOM.focus',
   'Input.dispatchMouseEvent', 'Input.insertText',
 ];
@@ -137,6 +151,22 @@ export function buildAxTree(rawNodes) {
   return { text: lines.join('\n'), entries };
 }
 
+/**
+ * The snapshot text the agent receives: the metadata header, then the tree lines.
+ * @param {{ url?: string, title?: string }} meta
+ * @param {{ text: string }} tree  from buildAxTree
+ */
+export function serializeSnapshot(meta, tree) {
+  const header = `# url: ${String(meta?.url ?? '').replace(/[\r\n]+/g, ' ')}\n# title: ${JSON.stringify(String(meta?.title ?? ''))}`;
+  return tree.text ? `${header}\n${tree.text}` : header;
+}
+
+/** The current entry of Page.getNavigationHistory, as { url, title }. */
+export function currentEntry(history) {
+  const e = history?.entries?.[history?.currentIndex ?? -1];
+  return { url: e?.url ?? '', title: e?.title ?? '' };
+}
+
 // ── finding elements: by name, in the tree ──────────────────────────────────
 
 export const normalizeName = s => String(s ?? '').replace(/\s+/g, ' ').trim().toLowerCase();
@@ -172,12 +202,14 @@ export function createAxSession({ cdp, counter }) {
   };
 
   async function snapshot(tool, request, startMs) {
+    const meta = currentEntry(await cdp.send('Page.getNavigationHistory', {}));
     const { nodes } = await cdp.send('Accessibility.getFullAXTree', {});
     const tree = buildAxTree(nodes);
+    const text = serializeSnapshot(meta, tree);
     state.tree = tree;
-    state.lastRead = tree.text;
-    record(tool, request, tree.text, startMs);
-    return tree.text;
+    state.lastRead = text;
+    record(tool, request, text, startMs);
+    return text;
   }
 
   const needTree = verb => {

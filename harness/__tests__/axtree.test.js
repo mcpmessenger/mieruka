@@ -5,7 +5,7 @@
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { buildAxTree, resolveByName, createAxSession, AxError, ALLOWED_CDP_METHODS } from '../adapters/axtree.js';
+import { buildAxTree, resolveByName, createAxSession, AxError, ALLOWED_CDP_METHODS, serializeSnapshot, currentEntry } from '../adapters/axtree.js';
 import { createCounter, freeEncoder } from '../counter.js';
 import { getPresets } from '../registry/presets.js';
 import { chooseEngine } from '../registry-run.js';
@@ -73,6 +73,43 @@ describe('serialization', () => {
   });
 });
 
+describe('snapshot header (format change 2026-12-02)', () => {
+  test('the snapshot starts with the url and title lines, then the tree', () => {
+    expect(serializeSnapshot(PAGE, buildAxTree(FIXTURE))).toBe(SNAPSHOT);
+    expect(SNAPSHOT.split('\n').slice(0, 2)).toEqual(['# url: https://example.test/form', '# title: "Order form"']);
+  });
+  test('an untitled page writes "", quotes and newlines stay on their line', () => {
+    expect(serializeSnapshot({ url: 'https://a.test/', title: '' }, buildAxTree([]))).toBe('# url: https://a.test/\n# title: ""');
+    const t = serializeSnapshot({ url: 'https://a.test/x\ny', title: 'say "hi"\nnow' }, buildAxTree([]));
+    expect(t.split('\n')).toHaveLength(2);
+    expect(t).toContain('# title: "say \\"hi\\"\\nnow"');
+  });
+  test('currentEntry reads the current history entry, not the last one', () => {
+    expect(currentEntry({ currentIndex: 0, entries: [{ url: 'u0', title: 't0' }, { url: 'u1', title: 't1' }] })).toEqual({ url: 'u0', title: 't0' });
+    expect(currentEntry(undefined)).toEqual({ url: '', title: '' });
+  });
+  test('the header is counted in the snapshot tokens like the rest of the content', async () => {
+    const { counter, v } = setup();
+    await v.read();
+    const withHeader = counter.getActions()[0].tokensOut;
+    const treeOnly = createCounter();
+    treeOnly.recordCdp('{}', EXPECTED, 'x', Date.now());
+    expect(withHeader).toBeGreaterThan(treeOnly.getActions()[0].tokensOut);
+    const exact = createCounter();
+    exact.recordCdp('{}', SNAPSHOT, 'x', Date.now());
+    expect(withHeader).toBe(exact.getActions()[0].tokensOut);
+  });
+  test('the S1 fact (the page domain) can be extracted from a read', async () => {
+    const { v } = setup({ page: { url: 'https://httpbin.org/forms/post', title: '' } });
+    await v.read();
+    expect(await v.extract('fact', { pattern: /httpbin\.org/ })).toBe('httpbin.org');
+  });
+  test('the page metadata does not come from the DOM or from page script', () => {
+    expect(ALLOWED_CDP_METHODS).toContain('Page.getNavigationHistory');
+    expect(ALLOWED_CDP_METHODS.filter(m => m.startsWith('Runtime.') || m === 'DOM.getDocument' || m.startsWith('DOM.querySelector'))).toEqual([]);
+  });
+});
+
 describe('resolution by name', () => {
   const tree = buildAxTree(FIXTURE);
   test('first match in tree order, case-insensitive, name contains the target', () => {
@@ -109,7 +146,10 @@ describe('resolution by name', () => {
 });
 
 // ── a fake CDP connection ────────────────────────────────────────────────────
-function fakeCdp({ nodes = FIXTURE, boxes = {}, failMethods = {}, navigates = true } = {}) {
+const PAGE = { url: 'https://example.test/form', title: 'Order form' };
+const HEADER = '# url: https://example.test/form\n# title: "Order form"';
+const SNAPSHOT = `${HEADER}\n${EXPECTED}`;
+function fakeCdp({ nodes = FIXTURE, boxes = {}, failMethods = {}, navigates = true, page = PAGE } = {}) {
   const sent = [];
   const cdp = {
     sent,
@@ -118,6 +158,7 @@ function fakeCdp({ nodes = FIXTURE, boxes = {}, failMethods = {}, navigates = tr
       if (failMethods[method]) throw new Error(failMethods[method]);
       if (method === 'Accessibility.getFullAXTree') return { nodes };
       if (method === 'Page.navigate') return { frameId: 'f' };
+      if (method === 'Page.getNavigationHistory') return { currentIndex: 1, entries: [{ id: 1, url: 'about:blank', title: '' }, { id: 2, url: page.url, title: page.title }] };
       if (method === 'DOM.getBoxModel') {
         const box = boxes[params.backendNodeId];
         if (box === 'throw') throw new Error('Could not compute box model.');
@@ -140,8 +181,8 @@ describe('verbs on a fake CDP connection', () => {
   test('navigate: Page.navigate then a counted snapshot', async () => {
     const { cdp, counter, v } = setup();
     const text = await v.navigate('https://example.test/form');
-    expect(text).toBe(EXPECTED);
-    expect(cdp.sent.map(s => s.method)).toEqual(['Page.navigate', 'Accessibility.getFullAXTree']);
+    expect(text).toBe(SNAPSHOT);
+    expect(cdp.sent.map(s => s.method)).toEqual(['Page.navigate', 'Page.getNavigationHistory', 'Accessibility.getFullAXTree']);
     const [a] = counter.getActions();
     expect(a.tool).toBe('Page.navigate+Accessibility.getFullAXTree');
     expect(a.tokensOut).toBeGreaterThan(0);
@@ -153,7 +194,7 @@ describe('verbs on a fake CDP connection', () => {
     const [nav, read] = counter.getActions();
     expect(read.tool).toBe('Accessibility.getFullAXTree');
     const direct = createCounter();
-    direct.recordCdp(JSON.stringify({ method: 'Accessibility.getFullAXTree', params: {} }), EXPECTED, 'Accessibility.getFullAXTree', Date.now());
+    direct.recordCdp(JSON.stringify({ method: 'Accessibility.getFullAXTree', params: {} }), SNAPSHOT, 'Accessibility.getFullAXTree', Date.now());
     expect([read.tokensIn, read.tokensOut]).toEqual([direct.getActions()[0].tokensIn, direct.getActions()[0].tokensOut]);
     expect(counter.getTotals().tokensTotal).toBe(nav.tokensIn + nav.tokensOut + read.tokensIn + read.tokensOut);
   });
