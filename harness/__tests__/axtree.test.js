@@ -5,7 +5,9 @@
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { buildAxTree, resolveByName, createAxSession, AxError, ALLOWED_CDP_METHODS, serializeSnapshot, currentEntry } from '../adapters/axtree.js';
+import { buildAxTree, resolveByName, createAxSession, AxError, ALLOWED_CDP_METHODS, serializeSnapshot, currentEntry, FORMAT_VERSION } from '../adapters/axtree.js';
+import { stampPerceptionFormat } from '../registry-run.js';
+import { computeReceiptFor } from '../registry/receipt.js';
 import { createCounter, freeEncoder } from '../counter.js';
 import { getPresets } from '../registry/presets.js';
 import { chooseEngine } from '../registry-run.js';
@@ -107,6 +109,60 @@ describe('snapshot header (format change 2026-12-02)', () => {
   test('the page metadata does not come from the DOM or from page script', () => {
     expect(ALLOWED_CDP_METHODS).toContain('Page.getNavigationHistory');
     expect(ALLOWED_CDP_METHODS.filter(m => m.startsWith('Runtime.') || m === 'DOM.getDocument' || m.startsWith('DOM.querySelector'))).toEqual([]);
+  });
+});
+
+describe('format v3 (2026-12-02): InlineTextBox dropped, StaticText runs joined', () => {
+  const t = (id, name, extra = {}) => n(id, 'StaticText', name, extra);
+  const box = (id, name, parentId) => ({ nodeId: String(id), ignored: false, role: { type: 'role', value: 'InlineTextBox' }, name: { type: 'computedString', value: name }, parentId: String(parentId), childIds: [] });
+  test('version constant', () => expect(FORMAT_VERSION).toBe('v3'));
+  test('InlineTextBox nodes never appear', () => {
+    const tree = buildAxTree([n(1, 'paragraph', '', { childIds: ['2'] }), t(2, 'Hello', { parentId: '1', childIds: ['3'] }), box(3, 'Hello', 2)]);
+    expect(tree.text).toBe('1. paragraph ""\n  2. StaticText "Hello"');
+    expect(tree.text).not.toMatch(/InlineTextBox/);
+  });
+  test('consecutive StaticText siblings under one parent become one line, indexed once', () => {
+    const tree = buildAxTree([
+      n(1, 'paragraph', '', { childIds: ['2', '4', '6', '7'] }),
+      t(2, 'In computing, ', { parentId: '1', childIds: ['3'] }), box(3, 'In computing, ', 2),
+      t(4, 'plain text', { parentId: '1', childIds: ['5'], backendDOMNodeId: 44 }), box(5, 'plain text', 4),
+      t(6, ' is a loose term', { parentId: '1' }),
+      n(7, 'link', 'printable characters', { parentId: '1' }),
+    ]);
+    expect(tree.text).toBe('1. paragraph ""\n  2. StaticText "In computing, plain text is a loose term"\n  3. link "printable characters"');
+    expect(tree.entries[1]).toMatchObject({ joined: 3, nodeId: '2' });
+  });
+  test('a non-text node between runs ends the run (no join across a link or wrapper)', () => {
+    const tree = buildAxTree([
+      n(1, 'paragraph', '', { childIds: ['2', '3', '5'] }),
+      t(2, ', ', { parentId: '1' }),
+      n(3, 'generic', '', { parentId: '1', childIds: ['4'] }), t(4, 'plain text', { parentId: '3' }),
+      t(5, ' is a loose term', { parentId: '1' }),
+    ]);
+    expect(tree.text).toBe('1. paragraph ""\n  2. StaticText ", "\n  3. generic ""\n    4. StaticText "plain text"\n  5. StaticText " is a loose term"');
+  });
+  test('runs separated only by an ignored node count as the same parent and are joined', () => {
+    const tree = buildAxTree([
+      n(1, 'paragraph', '', { childIds: ['2', '3'] }),
+      t(2, 'a', { parentId: '1' }),
+      { nodeId: '3', ignored: true, role: { type: 'role', value: 'none' }, parentId: '1', childIds: ['4'] }, t(4, 'b', { parentId: '3' }),
+    ]);
+    expect(tree.text).toBe('1. paragraph ""\n  2. StaticText "ab"');
+  });
+  test('joined text resolves by name; the first run carries the node', () => {
+    const tree = buildAxTree([n(1, 'button', 'Go', { childIds: ['2', '3'] }), t(2, 'Sub', { parentId: '1', backendDOMNodeId: 20 }), t(3, 'mit', { parentId: '1', backendDOMNodeId: 30 })]);
+    expect(resolveByName(tree, 'submit').backendDOMNodeId).toBe(20);
+  });
+  test('v3 is deterministic', () => {
+    const nodes = [n(1, 'p', '', { childIds: ['2', '3'] }), t(2, 'x', { parentId: '1' }), t(3, 'y', { parentId: '1' })];
+    expect(buildAxTree(nodes).text).toBe(buildAxTree(JSON.parse(JSON.stringify(nodes))).text);
+  });
+  test('the format version is stamped on the AX receipt entry, and nowhere else', () => {
+    const result = { runId: 'r', scenarioId: 's1', model: 'm', stack: 'axtree', perceptionFormat: 'axtree/v3', tokensIn: 1, tokensOut: 1, tokensTotal: 2, actions: [], success: true, latencyMs: 1 };
+    const receipt = stampPerceptionFormat(computeReceiptFor([result], { defaultModel: 'm', modelRate: { m: 0 } }), result);
+    expect(receipt.stacks[0].perceptionFormat).toBe('axtree/v3');
+    const other = stampPerceptionFormat(computeReceiptFor([{ ...result, stack: 'playwright', perceptionFormat: undefined }], { defaultModel: 'm', modelRate: { m: 0 } }), { stack: 'playwright' });
+    expect(other.stacks[0]).not.toHaveProperty('perceptionFormat');
   });
 });
 

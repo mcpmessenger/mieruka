@@ -33,9 +33,18 @@
  *
  *   Nodes the browser flags as ignored are EXCLUDED. An ignored node's own line is omitted;
  *   its children are still visited and keep the depth the ignored node would have had.
+ *   InlineTextBox nodes are EXCLUDED (v3). Consecutive StaticText siblings under the same
+ *   included parent are JOINED onto one line (v3); see buildAxTree for the exact rule.
  *   Nothing else is added: no DOM, no page script output.
  *
- * Change 2026-12-02: the two header lines (url, title) were added to the format. Before this date
+ * Format versions (stamped on every AX receipt as perceptionFormat "axtree/<version>"):
+ *   v1  (until 2026-12-02)  tree lines only; InlineTextBox lines included; no URL anywhere.
+ *   v2  (2026-12-02)        + the url and title header lines.
+ *   v3  (2026-12-02)        + InlineTextBox nodes dropped; consecutive StaticText siblings under the
+ *                             same parent joined onto one line. Receipts made under v1 and v2 stay
+ *                             as they are in app/state/expansion-runs.json and are not re-stamped.
+ *
+ * Change 2026-12-02 (v2): the two header lines (url, title) were added to the format. Before this date
  * the snapshot was the tree lines only, with no URL anywhere in it. S1 asks for the page's domain;
  * the first AX S1 run under the label-named script (receipt 707a6c63-7053-459e-b8eb-27f506f7bfb2)
  * failed because the tree carries no URL. That receipt is kept as a failed run under the earlier
@@ -73,6 +82,10 @@ import { existsSync, readdirSync } from 'fs';
 import { createCounter } from '../counter.js';
 
 export const STACK_ID = 'axtree';
+
+/** The perception format version. Stamped on every AX result and receipt. */
+export const FORMAT_VERSION = 'v3';
+export const FORMAT_DATE = '2026-12-02';
 
 /** Every CDP method this adapter is allowed to send. */
 export const ALLOWED_CDP_METHODS = [
@@ -113,35 +126,80 @@ function flagsOf(node) {
 }
 
 /**
- * Turn the nodes of Accessibility.getFullAXTree into the snapshot the agent receives.
+ * Turn the nodes of Accessibility.getFullAXTree into the tree lines of the snapshot (format v3).
  * Pure and deterministic: the same tree always gives the same text and indexes.
  *
+ *   - ignored nodes: no line; their children are visited at the ignored node's depth and count
+ *     as children of the nearest included ancestor (so "same parent" means same included parent).
+ *   - InlineTextBox nodes: dropped with their subtree (they repeat their StaticText parent's text).
+ *   - consecutive StaticText siblings (same included parent, nothing between them) are joined
+ *     into one StaticText line whose name is the concatenation of their names. The joined line
+ *     takes the first run's node (and backendDOMNodeId).
+ *
  * @param {object[]} rawNodes  the `nodes` array of Accessibility.getFullAXTree
- * @returns {{ text: string, entries: { index: number, depth: number, role: string, name: string, value: string, flags: string[], backendDOMNodeId: number|undefined, nodeId: string }[] }}
+ * @returns {{ text: string, entries: { index: number, depth: number, role: string, name: string, value: string, flags: string[], backendDOMNodeId: number|undefined, nodeId: string, joined?: number }[] }}
  */
 export function buildAxTree(rawNodes) {
   const nodes = Array.isArray(rawNodes) ? rawNodes : [];
   const byId = new Map(nodes.map(n => [String(n.nodeId), n]));
   const roots = nodes.filter(n => n.parentId === undefined || !byId.has(String(n.parentId)));
-  const entries = [];
   const seen = new Set();
-  // iterative depth-first walk, children in their listed order
-  const stack = roots.slice().reverse().map(n => ({ n, depth: 0 }));
+  const roleOf = n => String(axValue(n.role) ?? '');
+
+  // The included children of a node, in order, with ignored nodes replaced by their own
+  // included children and InlineTextBox nodes removed.
+  function effectiveChildren(n) {
+    const out = [];
+    const walk = list => {
+      for (const c of list) {
+        const id = String(c.nodeId);
+        if (seen.has(id)) continue;
+        if (roleOf(c) === 'InlineTextBox') { seen.add(id); continue; }
+        if (c.ignored === true) { seen.add(id); walk((c.childIds ?? []).map(k => byId.get(String(k))).filter(Boolean)); continue; }
+        out.push(c);
+      }
+    };
+    walk((n.childIds ?? []).map(k => byId.get(String(k))).filter(Boolean));
+    return out;
+  }
+
+  const entries = [];
+  const entryOf = (n, depth) => {
+    const rawValue = axValue(n.value);
+    return { index: 0, depth, role: roleOf(n), name: String(axValue(n.name) ?? ''), value: rawValue === undefined || rawValue === null ? '' : String(rawValue), flags: flagsOf(n), backendDOMNodeId: n.backendDOMNodeId, nodeId: String(n.nodeId) };
+  };
+  // explicit stack of sibling lists: [{ list, i, depth }]
+  const rootList = [];
+  for (const r of roots) {
+    const id = String(r.nodeId);
+    if (r.ignored === true || roleOf(r) === 'InlineTextBox') { seen.add(id); if (r.ignored === true) rootList.push(...effectiveChildren(r)); }
+    else rootList.push(r);
+  }
+  const stack = [{ list: rootList, i: 0, depth: 0 }];
   while (stack.length) {
-    const { n, depth } = stack.pop();
+    const frame = stack[stack.length - 1];
+    if (frame.i >= frame.list.length) { stack.pop(); continue; }
+    const n = frame.list[frame.i++];
     const id = String(n.nodeId);
     if (seen.has(id)) continue;
     seen.add(id);
-    const included = n.ignored !== true;
-    if (included) {
-      const role = String(axValue(n.role) ?? '');
-      const name = String(axValue(n.name) ?? '');
-      const rawValue = axValue(n.value);
-      const value = rawValue === undefined || rawValue === null ? '' : String(rawValue);
-      entries.push({ index: entries.length + 1, depth, role, name, value, flags: flagsOf(n), backendDOMNodeId: n.backendDOMNodeId, nodeId: id });
+    const e = entryOf(n, frame.depth);
+    if (e.role === 'StaticText') {
+      // join the run of StaticText siblings that follows
+      let joined = 1;
+      while (frame.i < frame.list.length && roleOf(frame.list[frame.i]) === 'StaticText' && !seen.has(String(frame.list[frame.i].nodeId))) {
+        const next = frame.list[frame.i++];
+        seen.add(String(next.nodeId));
+        effectiveChildren(next);                       // marks its InlineTextBox children as seen
+        e.name += String(axValue(next.name) ?? '');
+        joined += 1;
+      }
+      if (joined > 1) e.joined = joined;
     }
-    const kids = (n.childIds ?? []).map(c => byId.get(String(c))).filter(Boolean);
-    for (let i = kids.length - 1; i >= 0; i--) stack.push({ n: kids[i], depth: included ? depth + 1 : depth });
+    e.index = entries.length + 1;
+    entries.push(e);
+    const kids = effectiveChildren(n);
+    if (kids.length) stack.push({ list: kids, i: 0, depth: frame.depth + 1 });
   }
   const lines = entries.map(e => {
     const value = e.value === '' ? '' : ` value=${JSON.stringify(e.value)}`;
@@ -373,7 +431,7 @@ export async function runAxtree({ scenarioId, runScenario }) {
   try { await runAxtreeSession({ counter, run: runScenario }); } catch (e) { error = e; }
   const { tokensIn, tokensOut, tokensTotal } = counter.getTotals();
   return {
-    stack: STACK_ID, tokensIn, tokensOut, tokensTotal, actions: counter.getActions(),
+    stack: STACK_ID, perceptionFormat: `axtree/${FORMAT_VERSION}`, tokensIn, tokensOut, tokensTotal, actions: counter.getActions(),
     success: false, latencyMs: Date.now() - startMs, scenarioId,
     ...(error ? { _error: error.message } : {}),
   };

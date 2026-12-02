@@ -37,6 +37,13 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const RESULTS_DIR = path.join(ROOT, 'harness', 'results');
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
+/** A built-in adapter stamps its perception format on its result; carry it onto that stack's receipt entry. */
+export function stampPerceptionFormat(receipt, result) {
+  if (!result?.perceptionFormat) return receipt;
+  for (const s of receipt.stacks ?? []) if (s.stack === result.stack) s.perceptionFormat = result.perceptionFormat;
+  return receipt;
+}
+
 /** Which engine runs this stack: explicit request, else legacy for built-ins and verbs for user stacks. */
 export function chooseEngine(stack, requested) {
   if (stack.engine === 'adapter') {
@@ -81,6 +88,7 @@ async function main() {
 
   const finish = (result, extra = {}, { persist = true } = {}) => {
     const receipt = computeReceiptFor([result], config);
+    stampPerceptionFormat(receipt, result);
     if (persist) {   // the legacy harness already wrote its own result file; do not touch it
       mkdirSync(RESULTS_DIR, { recursive: true });
       writeFileSync(path.join(RESULTS_DIR, `${result.runId}-${result.stack}.json`), JSON.stringify(result, null, 2));
@@ -128,7 +136,8 @@ async function main() {
     if (engine === 'adapter') {
       // Built-in adapter (AX tree): same six-verb scenario script, its own connection to the browser.
       if (stack.adapter !== 'axtree') throw new Error(`unknown adapter "${stack.adapter}"`);
-      const { runAxtreeSession } = await import('./adapters/axtree.js');
+      const { runAxtreeSession, FORMAT_VERSION } = await import('./adapters/axtree.js');
+      live.perceptionFormat = `axtree/${FORMAT_VERSION}`;
       await runAxtreeSession({ counter, run: session => VERB_SCENARIOS[scenarioId].run(session, ctx) });
     } else {
       client = await connectStack(stack);
@@ -156,6 +165,7 @@ async function main() {
       startedAt,
       model,
       _scenarioContext: l.ctx,
+      ...(l.perceptionFormat ? { perceptionFormat: l.perceptionFormat } : {}),
     };
     if (err) {
       result._verifyReason = `run failed: ${err.message}`;
