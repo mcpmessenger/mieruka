@@ -112,10 +112,10 @@ describe('snapshot header (format change 2026-12-02)', () => {
   });
 });
 
-describe('format v3 (2026-12-02): InlineTextBox dropped, StaticText runs joined', () => {
+describe('formats v3 and v4 (2026-12-02): InlineTextBox dropped, text runs joined', () => {
   const t = (id, name, extra = {}) => n(id, 'StaticText', name, extra);
   const box = (id, name, parentId) => ({ nodeId: String(id), ignored: false, role: { type: 'role', value: 'InlineTextBox' }, name: { type: 'computedString', value: name }, parentId: String(parentId), childIds: [] });
-  test('version constant', () => expect(FORMAT_VERSION).toBe('v3'));
+  test('version constant', () => expect(FORMAT_VERSION).toBe('v4'));
   test('InlineTextBox nodes never appear', () => {
     const tree = buildAxTree([n(1, 'paragraph', '', { childIds: ['2'] }), t(2, 'Hello', { parentId: '1', childIds: ['3'] }), box(3, 'Hello', 2)]);
     expect(tree.text).toBe('1. paragraph ""\n  2. StaticText "Hello"');
@@ -132,14 +132,44 @@ describe('format v3 (2026-12-02): InlineTextBox dropped, StaticText runs joined'
     expect(tree.text).toBe('1. paragraph ""\n  2. StaticText "In computing, plain text is a loose term"\n  3. link "printable characters"');
     expect(tree.entries[1]).toMatchObject({ joined: 3, nodeId: '2' });
   });
-  test('a non-text node between runs ends the run (no join across a link or wrapper)', () => {
+  test('v4: an inline wrapper (unnamed generic of only StaticText) joins the surrounding run', () => {
     const tree = buildAxTree([
-      n(1, 'paragraph', '', { childIds: ['2', '3', '5'] }),
+      n(1, 'paragraph', '', { childIds: ['2', '3', '6'] }),
       t(2, ', ', { parentId: '1' }),
-      n(3, 'generic', '', { parentId: '1', childIds: ['4'] }), t(4, 'plain text', { parentId: '3' }),
-      t(5, ' is a loose term', { parentId: '1' }),
+      n(3, 'generic', '', { parentId: '1', childIds: ['4'], backendDOMNodeId: 33 }), t(4, 'plain text', { parentId: '3', childIds: ['5'] }), box(5, 'plain text', 4),
+      t(6, ' is a loose term', { parentId: '1' }),
     ]);
-    expect(tree.text).toBe('1. paragraph ""\n  2. StaticText ", "\n  3. generic ""\n    4. StaticText "plain text"\n  5. StaticText " is a loose term"');
+    expect(tree.text).toBe('1. paragraph ""\n  2. StaticText ", plain text is a loose term"');
+    expect(tree.entries[1]).toMatchObject({ joined: 3, nodeId: '2' });
+  });
+  test('v4: the Wikipedia lead sentence shape lands on one line', () => {
+    const tree = buildAxTree([
+      n(1, 'paragraph', '', { childIds: ['2', '3', '5', '6', '8', '9'] }),
+      t(2, 'In ', { parentId: '1' }),
+      n(3, 'link', 'computing', { parentId: '1', childIds: ['4'] }), t(4, 'computing', { parentId: '3' }),
+      t(5, ', ', { parentId: '1' }),
+      n(6, 'generic', '', { parentId: '1', childIds: ['7'] }), t(7, 'plain text', { parentId: '6' }),
+      t(8, ' is a loose term for unformatted text or nontextual data', { parentId: '1' }),
+      n(9, 'link', 'printable characters', { parentId: '1' }),
+    ]);
+    expect(tree.text.split('\n').some(l => /plain text is a loose term for unformatted text/.test(l))).toBe(true);
+    expect(tree.text).toContain('link "computing"');          // a link still ends a run
+  });
+  test('v4: a named generic, or a generic with a non-text child, is not a wrapper', () => {
+    const named = buildAxTree([
+      n(1, 'paragraph', '', { childIds: ['2', '3'] }), t(2, 'a', { parentId: '1' }),
+      n(3, 'generic', 'Note', { parentId: '1', childIds: ['4'] }), t(4, 'b', { parentId: '3' }),
+    ]);
+    expect(named.text).toBe('1. paragraph ""\n  2. StaticText "a"\n  3. generic "Note"\n    4. StaticText "b"');
+    const mixed = buildAxTree([
+      n(1, 'paragraph', '', { childIds: ['2', '3'] }), t(2, 'a', { parentId: '1' }),
+      n(3, 'generic', '', { parentId: '1', childIds: ['4', '5'] }), t(4, 'b', { parentId: '3' }), n(5, 'link', 'c', { parentId: '3' }),
+    ]);
+    expect(mixed.text).toBe('1. paragraph ""\n  2. StaticText "a"\n  3. generic ""\n    4. StaticText "b"\n    5. link "c"');
+  });
+  test('v4: a wrapper with no surrounding text is written as ordinary lines', () => {
+    const tree = buildAxTree([n(1, 'cell', '', { childIds: ['2'] }), n(2, 'generic', '', { parentId: '1', childIds: ['3'] }), t(3, 'x', { parentId: '2' })]);
+    expect(tree.text).toBe('1. cell ""\n  2. generic ""\n    3. StaticText "x"');
   });
   test('runs separated only by an ignored node count as the same parent and are joined', () => {
     const tree = buildAxTree([
@@ -158,9 +188,9 @@ describe('format v3 (2026-12-02): InlineTextBox dropped, StaticText runs joined'
     expect(buildAxTree(nodes).text).toBe(buildAxTree(JSON.parse(JSON.stringify(nodes))).text);
   });
   test('the format version is stamped on the AX receipt entry, and nowhere else', () => {
-    const result = { runId: 'r', scenarioId: 's1', model: 'm', stack: 'axtree', perceptionFormat: 'axtree/v3', tokensIn: 1, tokensOut: 1, tokensTotal: 2, actions: [], success: true, latencyMs: 1 };
+    const result = { runId: 'r', scenarioId: 's1', model: 'm', stack: 'axtree', perceptionFormat: 'axtree/v4', tokensIn: 1, tokensOut: 1, tokensTotal: 2, actions: [], success: true, latencyMs: 1 };
     const receipt = stampPerceptionFormat(computeReceiptFor([result], { defaultModel: 'm', modelRate: { m: 0 } }), result);
-    expect(receipt.stacks[0].perceptionFormat).toBe('axtree/v3');
+    expect(receipt.stacks[0].perceptionFormat).toBe('axtree/v4');
     const other = stampPerceptionFormat(computeReceiptFor([{ ...result, stack: 'playwright', perceptionFormat: undefined }], { defaultModel: 'm', modelRate: { m: 0 } }), { stack: 'playwright' });
     expect(other.stacks[0]).not.toHaveProperty('perceptionFormat');
   });

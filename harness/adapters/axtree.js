@@ -34,15 +34,21 @@
  *   Nodes the browser flags as ignored are EXCLUDED. An ignored node's own line is omitted;
  *   its children are still visited and keep the depth the ignored node would have had.
  *   InlineTextBox nodes are EXCLUDED (v3). Consecutive StaticText siblings under the same
- *   included parent are JOINED onto one line (v3); see buildAxTree for the exact rule.
+ *   included parent are JOINED onto one line (v3), and an inline wrapper among them joins the
+ *   run too (v4); see buildAxTree for the exact rule.
  *   Nothing else is added: no DOM, no page script output.
  *
  * Format versions (stamped on every AX receipt as perceptionFormat "axtree/<version>"):
  *   v1  (until 2026-12-02)  tree lines only; InlineTextBox lines included; no URL anywhere.
  *   v2  (2026-12-02)        + the url and title header lines.
  *   v3  (2026-12-02)        + InlineTextBox nodes dropped; consecutive StaticText siblings under the
- *                             same parent joined onto one line. Receipts made under v1 and v2 stay
- *                             as they are in app/state/expansion-runs.json and are not re-stamped.
+ *                             same parent joined onto one line.
+ *   v4  (2026-12-02)        + an inline wrapper (an unnamed `generic` whose children are only
+ *                             StaticText, e.g. a <b> or <span> around a word) joins the surrounding
+ *                             StaticText run, so a sentence with an emphasised word stays on one line.
+ *                             v4 is the last revision of this baseline for this round.
+ *   Receipts made under v1, v2 and v3 stay as they are in app/state/expansion-runs.json; v1/v2
+ *   receipts carry no stamp (the stamp was introduced with v3).
  *
  * Change 2026-12-02 (v2): the two header lines (url, title) were added to the format. Before this date
  * the snapshot was the tree lines only, with no URL anywhere in it. S1 asks for the page's domain;
@@ -84,7 +90,7 @@ import { createCounter } from '../counter.js';
 export const STACK_ID = 'axtree';
 
 /** The perception format version. Stamped on every AX result and receipt. */
-export const FORMAT_VERSION = 'v3';
+export const FORMAT_VERSION = 'v4';
 export const FORMAT_DATE = '2026-12-02';
 
 /** Every CDP method this adapter is allowed to send. */
@@ -126,15 +132,19 @@ function flagsOf(node) {
 }
 
 /**
- * Turn the nodes of Accessibility.getFullAXTree into the tree lines of the snapshot (format v3).
+ * Turn the nodes of Accessibility.getFullAXTree into the tree lines of the snapshot (format v4).
  * Pure and deterministic: the same tree always gives the same text and indexes.
  *
  *   - ignored nodes: no line; their children are visited at the ignored node's depth and count
  *     as children of the nearest included ancestor (so "same parent" means same included parent).
  *   - InlineTextBox nodes: dropped with their subtree (they repeat their StaticText parent's text).
- *   - consecutive StaticText siblings (same included parent, nothing between them) are joined
- *     into one StaticText line whose name is the concatenation of their names. The joined line
- *     takes the first run's node (and backendDOMNodeId).
+ *   - a text run is a maximal sequence of consecutive siblings (same included parent), each of
+ *     which is a StaticText or an inline wrapper: an unnamed `generic` whose children (after the
+ *     rules above) are one or more StaticText and nothing else (v4).
+ *   - a run that contains at least one StaticText sibling becomes ONE StaticText line whose name
+ *     is the concatenation, in order, of the StaticText names and the wrappers' text. The line takes
+ *     the run's first node (and its backendDOMNodeId). A run made only of wrappers is written as
+ *     ordinary lines (it has no surrounding text to join).
  *
  * @param {object[]} rawNodes  the `nodes` array of Accessibility.getFullAXTree
  * @returns {{ text: string, entries: { index: number, depth: number, role: string, name: string, value: string, flags: string[], backendDOMNodeId: number|undefined, nodeId: string, joined?: number }[] }}
@@ -148,14 +158,14 @@ export function buildAxTree(rawNodes) {
 
   // The included children of a node, in order, with ignored nodes replaced by their own
   // included children and InlineTextBox nodes removed.
-  function effectiveChildren(n) {
+  function effectiveChildren(n, { mark = true } = {}) {
     const out = [];
     const walk = list => {
       for (const c of list) {
         const id = String(c.nodeId);
         if (seen.has(id)) continue;
-        if (roleOf(c) === 'InlineTextBox') { seen.add(id); continue; }
-        if (c.ignored === true) { seen.add(id); walk((c.childIds ?? []).map(k => byId.get(String(k))).filter(Boolean)); continue; }
+        if (roleOf(c) === 'InlineTextBox') { if (mark) seen.add(id); continue; }
+        if (c.ignored === true) { if (mark) seen.add(id); walk((c.childIds ?? []).map(k => byId.get(String(k))).filter(Boolean)); continue; }
         out.push(c);
       }
     };
@@ -163,6 +173,13 @@ export function buildAxTree(rawNodes) {
     return out;
   }
 
+  const isText = c => roleOf(c) === 'StaticText';
+  // v4: an inline wrapper is an unnamed generic whose effective children are only StaticText
+  const isWrapper = c => {
+    if (roleOf(c) !== 'generic' || String(axValue(c.name) ?? '') !== '') return false;
+    const kids = effectiveChildren(c, { mark: false });
+    return kids.length > 0 && kids.every(isText);
+  };
   const entries = [];
   const entryOf = (n, depth) => {
     const rawValue = axValue(n.value);
@@ -184,17 +201,26 @@ export function buildAxTree(rawNodes) {
     if (seen.has(id)) continue;
     seen.add(id);
     const e = entryOf(n, frame.depth);
-    if (e.role === 'StaticText') {
-      // join the run of StaticText siblings that follows
-      let joined = 1;
-      while (frame.i < frame.list.length && roleOf(frame.list[frame.i]) === 'StaticText' && !seen.has(String(frame.list[frame.i].nodeId))) {
-        const next = frame.list[frame.i++];
-        seen.add(String(next.nodeId));
-        effectiveChildren(next);                       // marks its InlineTextBox children as seen
-        e.name += String(axValue(next.name) ?? '');
-        joined += 1;
+    if (isText(n) || isWrapper(n)) {
+      // collect the text run that starts here
+      const run = [n];
+      let j = frame.i;
+      while (j < frame.list.length && !seen.has(String(frame.list[j].nodeId)) && (isText(frame.list[j]) || isWrapper(frame.list[j]))) run.push(frame.list[j++]);
+      if (run.some(isText)) {
+        frame.i = j;
+        let name = '';
+        for (const m of run) {
+          seen.add(String(m.nodeId));
+          if (isText(m)) { name += String(axValue(m.name) ?? ''); effectiveChildren(m); }
+          else for (const c of effectiveChildren(m)) { seen.add(String(c.nodeId)); effectiveChildren(c); name += String(axValue(c.name) ?? ''); }
+        }
+        e.role = 'StaticText';
+        e.name = name;
+        if (run.length > 1) e.joined = run.length;
+        e.index = entries.length + 1;
+        entries.push(e);
+        continue;
       }
-      if (joined > 1) e.joined = joined;
     }
     e.index = entries.length + 1;
     entries.push(e);
