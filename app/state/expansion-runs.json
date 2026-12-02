@@ -433,6 +433,170 @@
         "perceptionFormat": "axtree/v3",
         "_verifyReason": "Form submitted (ok); fact matched"
       }
+    },
+    {
+      "receiptId": "f5a960a1-6624-416c-b017-8a1dba4c6d3a",
+      "stackId": "axtree",
+      "scenarioId": "s1",
+      "model": "claude-3-5-sonnet-20241022",
+      "status": "done",
+      "expansion": true,
+      "startedAt": "2026-12-02T23:14:59.483Z",
+      "finishedAt": "2026-12-02T23:15:02.400Z",
+      "error": null,
+      "receipt": {
+        "runId": "f5a960a1-6624-416c-b017-8a1dba4c6d3a",
+        "scenarioId": "s1",
+        "model": "claude-3-5-sonnet-20241022",
+        "generatedAt": "2026-12-02T23:15:02.369Z",
+        "winner": "axtree",
+        "stacks": [
+          {
+            "stack": "axtree",
+            "tokensTotal": 1840,
+            "tokensPerCorrectTask": 1840,
+            "estimatedCostUSD": 0.00736,
+            "latencyMs": 2483,
+            "success": true,
+            "additionalTasks": null,
+            "savingsSummary": null,
+            "perceptionFormat": "axtree/v4"
+          }
+        ]
+      },
+      "result": {
+        "runId": "f5a960a1-6624-416c-b017-8a1dba4c6d3a",
+        "stack": "axtree",
+        "tokensIn": 152,
+        "tokensOut": 1688,
+        "tokensTotal": 1840,
+        "actions": [
+          {
+            "seq": 1,
+            "tool": "Page.navigate+Accessibility.getFullAXTree",
+            "tokensIn": 24,
+            "tokensOut": 518,
+            "durationMs": 1229
+          },
+          {
+            "seq": 2,
+            "tool": "Accessibility.getFullAXTree",
+            "tokensIn": 13,
+            "tokensOut": 518,
+            "durationMs": 6
+          },
+          {
+            "seq": 3,
+            "tool": "Input.insertText",
+            "tokensIn": 15,
+            "tokensOut": 13,
+            "durationMs": 5
+          },
+          {
+            "seq": 4,
+            "tool": "Input.insertText",
+            "tokensIn": 16,
+            "tokensOut": 12,
+            "durationMs": 5
+          },
+          {
+            "seq": 5,
+            "tool": "Input.insertText",
+            "tokensIn": 17,
+            "tokensOut": 14,
+            "durationMs": 3
+          },
+          {
+            "seq": 6,
+            "tool": "Input.insertText",
+            "tokensIn": 17,
+            "tokensOut": 13,
+            "durationMs": 4
+          },
+          {
+            "seq": 7,
+            "tool": "Input.dispatchMouseEvent",
+            "tokensIn": 37,
+            "tokensOut": 9,
+            "durationMs": 489
+          },
+          {
+            "seq": 8,
+            "tool": "Accessibility.getFullAXTree",
+            "tokensIn": 13,
+            "tokensOut": 591,
+            "durationMs": 5
+          }
+        ],
+        "success": true,
+        "latencyMs": 2483,
+        "scenarioId": "s1",
+        "startedAt": "2026-12-02T23:14:59.884Z",
+        "model": "claude-3-5-sonnet-20241022",
+        "perceptionFormat": "axtree/v4",
+        "_verifyReason": "Form submitted (ok); fact matched"
+      }
+    },
+    {
+      "receiptId": "67827947-408c-444f-aa41-5d518c2a2205",
+      "stackId": "axtree",
+      "scenarioId": "s4",
+      "model": "claude-3-5-sonnet-20241022",
+      "status": "done",
+      "expansion": true,
+      "startedAt": "2026-12-02T23:15:03.550Z",
+      "finishedAt": "2026-12-02T23:15:06.185Z",
+      "error": null,
+      "receipt": {
+        "runId": "67827947-408c-444f-aa41-5d518c2a2205",
+        "scenarioId": "s4",
+        "model": "claude-3-5-sonnet-20241022",
+        "generatedAt": "2026-12-02T23:15:06.141Z",
+        "winner": "axtree",
+        "stacks": [
+          {
+            "stack": "axtree",
+            "tokensTotal": 21732,
+            "tokensPerCorrectTask": 21732,
+            "estimatedCostUSD": 0.086928,
+            "latencyMs": 2190,
+            "success": true,
+            "additionalTasks": null,
+            "savingsSummary": null,
+            "perceptionFormat": "axtree/v4"
+          }
+        ]
+      },
+      "result": {
+        "runId": "67827947-408c-444f-aa41-5d518c2a2205",
+        "stack": "axtree",
+        "tokensIn": 39,
+        "tokensOut": 21693,
+        "tokensTotal": 21732,
+        "actions": [
+          {
+            "seq": 1,
+            "tool": "Page.navigate+Accessibility.getFullAXTree",
+            "tokensIn": 26,
+            "tokensOut": 10603,
+            "durationMs": 1401
+          },
+          {
+            "seq": 2,
+            "tool": "Accessibility.getFullAXTree",
+            "tokensIn": 13,
+            "tokensOut": 11090,
+            "durationMs": 74
+          }
+        ],
+        "success": true,
+        "latencyMs": 2190,
+        "scenarioId": "s4",
+        "startedAt": "2026-12-02T23:15:03.949Z",
+        "model": "claude-3-5-sonnet-20241022",
+        "perceptionFormat": "axtree/v4",
+        "_verifyReason": "Key phrase found in extracted text"
+      }
     }
   ]
 }
