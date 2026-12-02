@@ -296,3 +296,87 @@ describe('PBT 4: scoring soundness', () => {
     }), RUNS);
   });
 });
+
+// ── 5 and 6: instrumentation failures are INVALID, never scored ──────────────
+
+import { computeReceiptFor } from '../harness/registry/receipt.js';
+
+const bothReceipts = results => [
+  ['computeReceipt', computeReceipt(results, CONFIG)],
+  ['computeReceiptFor', computeReceiptFor(results, CONFIG)],
+];
+
+/** A run that completed (success true) but reported no tokens at all. */
+const zeroRun = (stack, withAction) => ({
+  runId: 'r', scenarioId: 's1', model: 'm', stack,
+  tokensIn: 0, tokensOut: 0, tokensTotal: 0,
+  actions: withAction ? [{ seq: 1, tool: 't', tokensIn: 0, tokensOut: 0, durationMs: 1 }] : [],
+  success: true, latencyMs: 1,
+});
+
+const finiteNonNegative = n => typeof n === 'number' && Number.isFinite(n) && n >= 0;
+
+describe('PBT 5: zero-token runs', () => {
+  test('a run with zero total tokens can never be scored as a completed-task winner', () => {
+    fc.assert(fc.property(threeRuns, fc.integer({ min: 0, max: 2 }), fc.boolean(), (runs, idx, withAction) => {
+      const results = runs.map((r, i) => (i === idx ? zeroRun(STACKS[i], withAction) : r));
+      for (const [name, receipt] of bothReceipts(results)) {
+        const z = receipt.stacks.find(s => s.stack === STACKS[idx]);
+        expect([name, receipt.winner]).not.toEqual([name, STACKS[idx]]);
+        expect(z.tokensPerCorrectTask).toBe(Infinity);
+        expect(z.success).toBe(false);
+        expect(z.status).toBe('INVALID');
+        expect(typeof z.invalidReason).toBe('string');
+        expect(z.invalidReason.length).toBeGreaterThan(0);
+        // no other stack is compared against a zero baseline
+        for (const s of receipt.stacks) expect(s.additionalTasks === null || Number.isFinite(s.additionalTasks)).toBe(true);
+      }
+    }), RUNS);
+  });
+});
+
+/** Token counts a server must never report. */
+const badCount = fc.oneof(fc.integer({ min: -5_000_000, max: -1 }), fc.constant(NaN), fc.constant('not-a-number'));
+
+describe('PBT 6: invalid usage', () => {
+  test('negative or NaN usage counts can never enter a scored total', () => {
+    const badCall = fc.record({ tool: text, a: badCount, b: fc.oneof(badCount, count), which: fc.boolean() })
+      .map(({ tool, a, b, which }) => ({ kind: 'usage-raw', tool, tokensIn: which ? a : b, tokensOut: which ? b : a }));
+    fc.assert(fc.property(threeRuns, fc.integer({ min: 0, max: 2 }), fc.array(badCall, { minLength: 1, maxLength: 3 }), fc.array(call, { maxLength: 5 }), (runs, idx, bad, good) => {
+      // The bad call goes through the real counter, as an adapter would record it.
+      const counter = createCounter();
+      for (const c of [...good.filter(g => g.kind === 'usage'), ...bad]) {
+        counter.recordMcp({ response: { usage: { input_tokens: c.tokensIn, output_tokens: c.tokensOut } }, tool: c.tool, argsStr: '{}', startMs: Date.now() });
+      }
+      const totals = counter.getTotals();
+      const tainted = { runId: 'r', scenarioId: 's1', model: 'm', stack: STACKS[idx], ...totals, actions: counter.getActions(), success: true, latencyMs: 1 };
+      const results = runs.map((r, i) => (i === idx ? tainted : r));
+      for (const [name, receipt] of bothReceipts(results)) {
+        const t = receipt.stacks.find(s => s.stack === STACKS[idx]);
+        expect([name, t.status]).toEqual([name, 'INVALID']);
+        expect(typeof t.invalidReason).toBe('string');
+        expect(t.invalidReason.length).toBeGreaterThan(0);
+        expect(t.success).toBe(false);
+        expect(t.tokensPerCorrectTask).toBe(Infinity);
+        expect(receipt.winner).not.toBe(STACKS[idx]);
+        for (const s of receipt.stacks) {
+          expect(finiteNonNegative(s.tokensTotal)).toBe(true);
+          expect(finiteNonNegative(s.estimatedCostUSD)).toBe(true);
+          expect(s.additionalTasks === null || Number.isFinite(s.additionalTasks)).toBe(true);
+        }
+      }
+    }), RUNS);
+  });
+
+  test('a tampered total (NaN or negative on the result itself) is never scored either', () => {
+    fc.assert(fc.property(threeRuns, fc.integer({ min: 0, max: 2 }), badCount, (runs, idx, bad) => {
+      const results = runs.map((r, i) => (i === idx ? { ...r, tokensTotal: bad, success: true } : r));
+      for (const [name, receipt] of bothReceipts(results)) {
+        const t = receipt.stacks.find(s => s.stack === STACKS[idx]);
+        expect([name, t.status]).toEqual([name, 'INVALID']);
+        expect(receipt.winner).not.toBe(STACKS[idx]);
+        for (const s of receipt.stacks) expect(finiteNonNegative(s.tokensTotal)).toBe(true);
+      }
+    }), RUNS);
+  });
+});

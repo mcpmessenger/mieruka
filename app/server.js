@@ -304,19 +304,21 @@ function renderReceipt(runId) {
     const isWinner  = s.stack === r.winner;
     const tpct      = s.success ? s.tokensTotal.toLocaleString() : '∞';
     const cost      = s.success ? `$${s.estimatedCostUSD.toFixed(6)}` : 'n/a';
+    const invalid   = s.status === 'INVALID';
     const savings   = s.savingsSummary
       ? `<div class="savings">↳ ${s.savingsSummary} vs ${r.winner}</div>`
       : '';
     return `
     <tr class="${isWinner ? 'winner-row' : ''}">
       <td><strong>${s.stack}</strong>${isWinner ? ' <span class="badge">winner</span>' : ''}</td>
-      <td class="num">${s.tokensTotal.toLocaleString()}</td>
+      <td class="num">${invalid ? '—' : s.tokensTotal.toLocaleString()}</td>
       <td class="num">${tpct}</td>
       <td class="num">${cost}</td>
       <td class="num">${s.latencyMs.toLocaleString()}ms</td>
-      <td class="${s.success ? 'pass' : 'fail'}">${s.success ? 'PASS' : 'FAIL'}</td>
+      <td class="${s.success ? 'pass' : 'fail'}">${invalid ? 'INVALID' : s.success ? 'PASS' : 'FAIL'}</td>
       <td><a href="/trace?runId=${run.runId}&stack=${s.stack}" class="btn-secondary sm">Trace</a></td>
     </tr>
+    ${invalid ? `<tr><td colspan="7"><div class="savings">↳ not scored: ${escHtml(s.invalidReason ?? 'invalid run')}</div></td></tr>` : ''}
     ${savings ? `<tr><td colspan="7">${savings}</td></tr>` : ''}`;
   }).join('');
 
@@ -490,7 +492,7 @@ function renderStacks() {
   try { recent = stackApi.readRuns().slice().reverse().slice(0, 10); } catch { /* none */ }
   const recentRows = recent.map(r => {
     const sr = r.receipt?.stacks?.[0];
-    const result = r.status === 'done' ? `<td class="${sr?.success ? 'pass' : 'fail'}">${sr?.success ? 'PASS' : 'FAIL'}</td>` : `<td class="${r.status === 'failed' ? 'fail' : 'muted'}">${escHtml(r.status.toUpperCase())}</td>`;
+    const result = r.status === 'done' ? `<td class="${sr?.success ? 'pass' : 'fail'}">${sr?.status === 'INVALID' ? 'INVALID' : sr?.success ? 'PASS' : 'FAIL'}</td>` : `<td class="${r.status === 'failed' ? 'fail' : 'muted'}">${escHtml(r.status.toUpperCase())}</td>`;
     const link = r.receipt ? `<a href="/receipt?runId=${escHtml(r.receiptId)}" class="btn-secondary sm">Receipt</a>` : '';
     return `
     <tr>
@@ -498,7 +500,7 @@ function renderStacks() {
       <td>${escHtml(String(r.scenarioId ?? '').toUpperCase())}</td>
       ${result}
       <td class="num">${sr ? sr.tokensTotal.toLocaleString() : '—'}</td>
-      <td class="break muted">${r.error ? escHtml(r.error) : ''}</td>
+      <td class="break muted">${r.error ? escHtml(r.error) : sr?.invalidReason ? escHtml(sr.invalidReason) : ''}</td>
       <td>${link}</td>
     </tr>`;
   }).join('');

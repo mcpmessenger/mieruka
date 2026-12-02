@@ -8,6 +8,8 @@
  * equals computeReceipt() on the same three results.
  */
 
+import { checkRunIntake, invalidStackReceipt } from '../intake.js';
+
 /**
  * @param {object[]} results  AdapterResult objects (one per stack), in the order to show them
  * @param {object} config     harness/config.json contents
@@ -20,7 +22,10 @@ export function computeReceiptFor(results, config) {
   const runId = results[0].runId ?? 'unknown';
   const scenarioId = results[0].scenarioId;
 
-  const stacks = results.map(r => ({
+  const stacks = results.map(r => {
+    const intake = checkRunIntake(r);
+    if (!intake.valid) return invalidStackReceipt(r.stack, intake.reason, r.latencyMs);
+    return {
     stack: r.stack,
     tokensTotal: r.tokensTotal,
     tokensPerCorrectTask: r.success ? r.tokensTotal : Infinity,
@@ -29,7 +34,8 @@ export function computeReceiptFor(results, config) {
     success: r.success,
     additionalTasks: null,
     savingsSummary: null,
-  }));
+    };
+  });
 
   const passing = stacks.filter(s => s.success);
   let winner = 'none';

@@ -20,6 +20,7 @@
 import { readFileSync, writeFileSync, readdirSync } from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { checkRunIntake, invalidStackReceipt } from './intake.js';
 
 const __dirname     = path.dirname(fileURLToPath(import.meta.url));
 const RESULTS_DIR   = path.join(__dirname, 'results');
@@ -84,6 +85,8 @@ export function computeReceipt(results, config) {
         savingsSummary:      null,
       };
     }
+    const intake = checkRunIntake(r);
+    if (!intake.valid) return invalidStackReceipt(r.stack, intake.reason, r.latencyMs);
     return {
       stack:               r.stack,
       tokensTotal:         r.tokensTotal,
