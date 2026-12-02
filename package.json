@@ -9,7 +9,7 @@
   },
   "scripts": {
     "start": "node app/server.js",
-    "test": "node --experimental-vm-modules node_modules/jest/bin/jest.js --testPathPattern=harness/",
+    "test": "node --experimental-vm-modules node_modules/jest/bin/jest.js --testPathPattern=\"harness/|tests/\"",
     "benchmark": "node harness/index.js",
     "update-baseline": "node harness/index.js --scenario s1 --update-baseline",
     "seed": "node app/seed-state.js"
@@ -23,6 +23,7 @@
     "uuid": "^11.1.0"
   },
   "devDependencies": {
+    "fast-check": "^4.11.0",
     "jest": "^29.7.0"
   },
   "jest": {

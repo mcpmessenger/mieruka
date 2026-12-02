@@ -1,0 +1,298 @@
+/**
+ * pbt-scoring.test.js — property-based tests (fast-check) for the scoring core:
+ * harness/counter.js (token counting), harness/reporter.js (computeReceipt) and
+ * harness/verifier.js (verify). Every property runs 200 generated cases.
+ *
+ * What "receipt hash" and "required step" mean here (neither exists as a stored field):
+ *  - A receipt carries no hash. The hash is SHA-256 of the receipt's JSON text.
+ *  - The verifier has no step list. Each scenario's check requires specific conditions
+ *    on the run context (e.g. S1: form submitted with a 2xx/"ok" status AND the fact
+ *    matched). Each such condition is a "required step" and the generators below
+ *    decide, per step, whether it was completed.
+ *
+ * Generated domain (stated so a pass is not over-read):
+ *  - Server-reported token counts are non-negative integers. Every call costs at least
+ *    1 input token (a tool name is always sent).
+ *  - Expected facts / phrases are non-empty alphanumeric strings.
+ *
+ * These tests only read fixtures they generate. They never touch app/state or harness/results.
+ */
+import crypto from 'crypto';
+import fc from 'fast-check';
+import { createCounter, freeEncoder } from '../harness/counter.js';
+import { computeReceipt } from '../harness/reporter.js';
+import { verify } from '../harness/verifier.js';
+
+afterAll(() => freeEncoder());
+
+const RUNS = { numRuns: 200 };
+const CONFIG = { defaultModel: 'm', modelRate: { m: 0.000004, n: 0.0000008 } };
+const STACKS = ['glazyr', 'playwright', 'cdp'];
+const sha256 = text => crypto.createHash('sha256').update(text).digest('hex');
+const sum = xs => xs.reduce((a, b) => a + b, 0);
+
+// ── generators ───────────────────────────────────────────────────────────────
+
+const count = fc.integer({ min: 0, max: 5_000_000 });
+const count1 = fc.integer({ min: 1, max: 5_000_000 });
+const text = fc.string({ maxLength: 60 });
+
+/** One tool call as the counter sees it. */
+const call = fc.oneof(
+  // server reports usage
+  fc.record({ kind: fc.constant('usage'), tool: text, tokensIn: count1, tokensOut: count }),
+  // Glazyr: tokens_this_read=N inline, tokensIn counted from the arguments
+  fc.record({ kind: fc.constant('glazyr'), tool: text, args: text, n: count }),
+  // Playwright-style / unknown: tiktoken on arguments and response text
+  fc.record({ kind: fc.constant('text'), tool: text, args: text, body: text, isError: fc.boolean() }),
+  // raw CDP round trip
+  fc.record({ kind: fc.constant('cdp'), method: text, req: text, res: text }),
+);
+
+function playCalls(calls) {
+  const counter = createCounter();
+  for (const c of calls) {
+    if (c.kind === 'usage') {
+      counter.recordMcp({ response: { usage: { input_tokens: c.tokensIn, output_tokens: c.tokensOut } }, tool: c.tool, argsStr: '{}', startMs: Date.now() });
+    } else if (c.kind === 'glazyr') {
+      counter.recordMcp({ response: { content: [{ type: 'text', text: `page\n# glazyr tokens_this_read=${c.n} tokens_served_total=${c.n}` }] }, tool: c.tool, argsStr: c.args, startMs: Date.now() });
+    } else if (c.kind === 'text') {
+      counter.recordMcp({ response: { content: [{ type: 'text', text: c.body }], ...(c.isError ? { isError: true } : {}) }, tool: c.tool, argsStr: c.args, startMs: Date.now() });
+    } else {
+      counter.recordCdp(c.req, c.res, c.method, Date.now());
+    }
+  }
+  return counter;
+}
+
+/** An AdapterResult built from the real counter, as the adapters do. */
+const run = (stack, calls, success) => {
+  const counter = playCalls(calls);
+  const t = counter.getTotals();
+  return { runId: 'r', scenarioId: 's1', model: 'm', stack, ...t, actions: counter.getActions(), success, latencyMs: 1 };
+};
+
+const callList = fc.array(call, { minLength: 1, maxLength: 12 });
+/** Three stack results (fixed order, as computeReceipt requires), random calls and outcomes. */
+const threeRuns = fc.tuple(
+  fc.tuple(callList, fc.boolean()),
+  fc.tuple(callList, fc.boolean()),
+  fc.tuple(callList, fc.boolean()),
+).map(parts => parts.map(([calls, ok], i) => run(STACKS[i], calls, ok)));
+
+// ── 1. token conservation ────────────────────────────────────────────────────
+
+describe('PBT 1: token conservation', () => {
+  test('total tokens equal the sum of per-call tokens and are never negative', () => {
+    fc.assert(fc.property(callList, calls => {
+      const counter = playCalls(calls);
+      const actions = counter.getActions();
+      const totals = counter.getTotals();
+      expect(actions).toHaveLength(calls.length);
+      expect(totals.tokensIn).toBe(sum(actions.map(a => a.tokensIn)));
+      expect(totals.tokensOut).toBe(sum(actions.map(a => a.tokensOut)));
+      expect(totals.tokensTotal).toBe(sum(actions.map(a => a.tokensIn + a.tokensOut)));
+      expect(totals.tokensTotal).toBe(totals.tokensIn + totals.tokensOut);
+      expect(totals.tokensTotal).toBeGreaterThanOrEqual(0);
+      for (const a of actions) {
+        expect(a.tokensIn).toBeGreaterThanOrEqual(0);
+        expect(a.tokensOut).toBeGreaterThanOrEqual(0);
+        expect(Number.isInteger(a.tokensIn) && Number.isInteger(a.tokensOut)).toBe(true);
+      }
+    }), RUNS);
+  });
+
+  test('server-reported counts are used exactly (usage and tokens_this_read)', () => {
+    fc.assert(fc.property(fc.array(fc.oneof(
+      fc.record({ kind: fc.constant('usage'), tool: text, tokensIn: count1, tokensOut: count }),
+      fc.record({ kind: fc.constant('glazyr'), tool: text, args: text, n: count }),
+    ), { minLength: 1, maxLength: 12 }), calls => {
+      const actions = playCalls(calls).getActions();
+      calls.forEach((c, i) => {
+        if (c.kind === 'usage') expect([actions[i].tokensIn, actions[i].tokensOut]).toEqual([c.tokensIn, c.tokensOut]);
+        else expect(actions[i].tokensOut).toBe(c.n);
+      });
+    }), RUNS);
+  });
+});
+
+// ── 2. ratio integrity ───────────────────────────────────────────────────────
+
+describe('PBT 2: ratio integrity', () => {
+  test('tokens per correct task, cost and additionalTasks recomputed from raw calls match the receipt', () => {
+    fc.assert(fc.property(threeRuns, fc.constantFrom('m', 'n'), (results, model) => {
+      const withModel = results.map(r => ({ ...r, model }));
+      const receipt = computeReceipt(withModel, CONFIG);
+
+      // raw per-stack totals, recomputed only from the individual calls
+      const raw = withModel.map(r => ({ stack: r.stack, total: sum(r.actions.map(a => a.tokensIn + a.tokensOut)), ok: r.success }));
+      const passing = raw.filter(r => r.ok);
+      const best = passing.length ? Math.min(...passing.map(r => r.total)) : Infinity;
+
+      expect(receipt.stacks.map(s => s.stack)).toEqual(STACKS);
+      for (const r of raw) {
+        const s = receipt.stacks.find(x => x.stack === r.stack);
+        expect(s.tokensTotal).toBe(r.total);
+        expect(s.success).toBe(r.ok);
+        expect(s.tokensPerCorrectTask).toBe(r.ok ? r.total : Infinity);
+        expect(s.estimatedCostUSD).toBe(+(r.total * CONFIG.modelRate[model]).toFixed(6));
+        const isWinner = r.ok && r.total === best && receipt.winner === r.stack;
+        if (!r.ok || isWinner || best === Infinity) {
+          expect(s.additionalTasks).toBeNull();
+          expect(s.savingsSummary).toBeNull();
+        } else {
+          const extra = Math.floor((r.total - best) / best);
+          expect(s.additionalTasks).toBe(extra);
+          expect(s.savingsSummary).toBe(extra > 0 ? `${extra} more task${extra !== 1 ? 's' : ''} at the same budget` : 'roughly equal cost');
+        }
+      }
+      // winner = first passing stack (display order) with the lowest tokens per correct task
+      if (!passing.length) expect(receipt.winner).toBe('none');
+      else expect(receipt.winner).toBe(passing.find(r => r.total === best).stack);
+      expect(receipt.model).toBe(model);
+    }), RUNS);
+  });
+});
+
+// ── 3. receipt stability ─────────────────────────────────────────────────────
+
+describe('PBT 3: receipt stability', () => {
+  test('a receipt survives JSON serialize/parse with an identical hash', () => {
+    fc.assert(fc.property(threeRuns, results => {
+      const receipt = computeReceipt(results, CONFIG);
+      const once = JSON.stringify(receipt);
+      const back = JSON.parse(once);
+      const twice = JSON.stringify(back);
+      expect(sha256(twice)).toBe(sha256(once));
+      expect(twice).toBe(once);
+      // every field that is a finite value comes back equal; the only change JSON may make
+      // is a non-finite number (tokensPerCorrectTask of a failed run) becoming null
+      expect(back.runId).toBe(receipt.runId);
+      expect(back.winner).toBe(receipt.winner);
+      expect(back.generatedAt).toBe(receipt.generatedAt);
+      back.stacks.forEach((s, i) => {
+        const orig = receipt.stacks[i];
+        for (const k of Object.keys(orig)) {
+          if (typeof orig[k] === 'number' && !Number.isFinite(orig[k])) expect(s[k]).toBeNull();
+          else expect(s[k]).toEqual(orig[k]);
+        }
+      });
+    }), RUNS);
+  });
+});
+
+// ── 4. scoring soundness ─────────────────────────────────────────────────────
+
+const word = fc.stringMatching(/^[A-Za-z0-9]{1,16}$/);
+const okStatus = fc.oneof(fc.constant('ok'), fc.integer({ min: 200, max: 299 }));
+const badStatus = fc.oneof(
+  fc.constant(undefined), fc.constant(null), fc.constant(0), fc.constant(''), fc.constant('200'), fc.constant('OK'),
+  fc.integer({ min: 100, max: 199 }), fc.integer({ min: 300, max: 599 }), fc.constant(true),
+);
+const lettersOnly = fc.stringMatching(/^[a-z]{0,24}$/);
+
+/** Each scenario generator returns the context plus which required steps were completed. */
+function stepsFor(done, okValue, badValue) {
+  return done ? okValue : badValue;
+}
+
+// A failing value is built from symbols only. The expected value is alphanumeric and
+// non-empty, so a symbol-only string can never contain it (no oracle re-derivation needed).
+const symbols = fc.stringMatching(/^[-_.! ]{0,10}$/);
+
+const s1Case = fc.record({ submitOk: fc.boolean(), factOk: fc.boolean(), expected: word, pad: lettersOnly, status: okStatus, badStatus, miss: symbols })
+  .map(g => ({
+    scenarioId: 's1',
+    ctx: {
+      formSubmitStatus: stepsFor(g.submitOk, g.status, g.badStatus),
+      expectedFact: g.expected,
+      extractedFact: g.factOk ? ` ${g.pad}${g.expected.toUpperCase()}${g.pad} ` : g.miss,
+    },
+    steps: { submitted: g.submitOk, factMatched: g.factOk },
+  }));
+
+const s4Case = fc.record({ found: fc.boolean(), expected: word, pad: lettersOnly, other: symbols })
+  .map(g => ({
+    scenarioId: 's4',
+    ctx: { extractedText: g.found ? `${g.pad} ${g.expected.toLowerCase()} ${g.pad}` : g.other, expectedText: g.expected },
+    steps: { keyPhraseFound: g.found },
+  }));
+const s2Case = fc.array(fc.record({ cited: fc.boolean(), answered: fc.boolean(), n: fc.integer({ min: 1, max: 99 }), fact: word, wrong: word }), { minLength: 1, maxLength: 6 })
+  .map(pages => {
+    const ctxPages = pages.map(p => ({
+      url: `https://example.test/p${p.n}`,
+      expectedFact: p.fact,
+      reportedUrl: p.cited ? `https://example.test/p${p.n}?x=1` : (p.n % 2 ? undefined : 'https://elsewhere.test/'),
+      extractedFact: p.answered ? p.fact : `${p.fact}-${p.wrong}`,
+    }));
+    const steps = {};
+    pages.forEach((p, i) => { steps[`page${i}`] = p.cited && p.answered; });
+    return { scenarioId: 's2', ctx: { pages: ctxPages }, steps };
+  });
+
+const s3Case = fc.record({
+  stateOk: fc.boolean(), submitOk: fc.boolean(), killOk: fc.boolean(), reattached: fc.boolean(),
+  fields: fc.dictionary(fc.stringMatching(/^[a-z]{1,8}$/), word, { minKeys: 1, maxKeys: 5 }),
+  status: okStatus, badStatus, flipWith: word,
+}).map(g => {
+  const post = { ...g.fields };
+  if (!g.stateOk) { const k = Object.keys(post)[0]; post[k] = `${post[k]}!${g.flipWith}`; }
+  const ctx = {
+    preKillSnapshot: g.fields,
+    postResumeSnapshot: post,
+    formSubmitStatus: stepsFor(g.submitOk, g.status, g.badStatus),
+    resumeMode: g.reattached ? 'reattached' : 'fresh',
+    ...(g.reattached ? { launcherKill: { dead: g.killOk } } : {}),
+  };
+  const steps = { stateResumed: g.stateOk, submitted: g.submitOk };
+  if (g.reattached) steps.launcherKilled = g.killOk;
+  return { scenarioId: 's3', ctx, steps };
+});
+
+const scoredCase = fc.oneof(s1Case, s2Case, s3Case, s4Case);
+
+describe('PBT 4: scoring soundness', () => {
+  test('PASS implies every required step completed; any failed required step never scores PASS', () => {
+    fc.assert(fc.property(scoredCase, c => {
+      const result = { scenarioId: c.scenarioId, stack: 'glazyr', tokensTotal: 1, actions: [], success: undefined };
+      const verdict = verify(result, c.ctx);
+      const allDone = Object.values(c.steps).every(Boolean);
+      const anyFailed = Object.values(c.steps).some(v => v === false);
+      if (verdict.success) expect(allDone).toBe(true);        // PASS => every required step completed
+      if (anyFailed) expect(verdict.success).toBe(false);     // failed required step => never PASS
+      expect(verdict.success).toBe(allDone);                  // and a clean run does pass
+      expect(result.success).toBe(verdict.success);
+      expect(typeof verdict.reason).toBe('string');
+    }), RUNS);
+  });
+
+  test('a scenario with no registered check never scores PASS', () => {
+    fc.assert(fc.property(fc.stringMatching(/^[a-z]{5,12}$/).filter(s => !['smoke'].includes(s)), fc.anything(), (id, junk) => {
+      const result = { scenarioId: `x-${id}`, success: true };
+      expect(verify(result, { formSubmitStatus: 'ok', extractedText: 'a', expectedText: 'a', junk }).success).toBe(false);
+      expect(result.success).toBe(false);
+    }), RUNS);
+  });
+
+  test('a failed run never wins the receipt and never has a finite tokens-per-correct-task', () => {
+    fc.assert(fc.property(fc.array(scoredCase, { minLength: 3, maxLength: 3 }), fc.tuple(callList, callList, callList), (cases, calls) => {
+      const results = cases.map((c, i) => {
+        const r = run(STACKS[i], calls[i], false);
+        r.scenarioId = c.scenarioId;
+        verify(r, c.ctx);           // success comes from the verifier, not from the generator
+        return r;
+      });
+      const receipt = computeReceipt(results, CONFIG);
+      for (const s of receipt.stacks) {
+        const r = results.find(x => x.stack === s.stack);
+        expect(s.success).toBe(r.success);
+        if (!r.success) {
+          expect(s.tokensPerCorrectTask).toBe(Infinity);
+          expect(receipt.winner).not.toBe(s.stack);
+          expect(s.additionalTasks).toBeNull();
+        }
+      }
+      if (results.every(r => !r.success)) expect(receipt.winner).toBe('none');
+    }), RUNS);
+  });
+});
