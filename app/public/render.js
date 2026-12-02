@@ -215,14 +215,16 @@ function expansionSection(data) {
   const runRows = data.expansionRuns.map(r => {
     const o = r.receipt ? stackOutcome(r, r.stackId) : null;
     const link = r.receipt ? `<a href="/receipts/${esc(r.id)}">receipt</a>` : '<span class="muted">no receipt</span>';
-    return `<tr><td>${esc(stackLabel(r.stackId))}</td><td>${scenarioName(r.scenarioId)}</td><td class="num">${o ? (o.invalid ? 'not scored' : fmt(o.tokensTotal)) : '—'}</td><td>${resultChip(o)}</td><td class="num">${o ? fmt(o.latencyMs) : '—'} ms</td><td>${link}</td></tr>`;
+    const format = r.receipt?.stacks?.find(s => s.stack === r.stackId)?.perceptionFormat;
+    return `<tr><td>${esc(stackLabel(r.stackId))}</td><td>${scenarioName(r.scenarioId)}</td><td>${format ? `<code>${esc(format)}</code>` : '<span class="muted">not stamped (before v3)</span>'}</td><td class="num">${o ? (o.invalid ? 'not scored' : fmt(o.tokensTotal)) : '—'}</td><td>${resultChip(o)}</td><td class="num">${o ? fmt(o.latencyMs) : '—'} ms</td><td>${link}</td></tr>`;
   }).join('');
   return `
     <h2>Expansion baselines</h2>
     <p>Expansion baselines are measured separately. Their runs are stored in their own file and are not part of the headline totals.</p>
     ${stackBlocks || '<p class="muted">No expansion baseline is registered.</p>'}
     ${data.expansionRuns.length
-      ? `<div class="table-wrap"><table class="receipt-table"><thead><tr><th>Stack</th><th>Scenario</th><th class="num">Tokens</th><th>Result</th><th class="num">Latency</th><th>Receipt</th></tr></thead><tbody>${runRows}</tbody></table></div>`
+      ? `<div class="table-wrap"><table class="receipt-table"><thead><tr><th>Stack</th><th>Scenario</th><th>Perception format</th><th class="num">Tokens</th><th>Result</th><th class="num">Latency</th><th>Receipt</th></tr></thead><tbody>${runRows}</tbody></table></div>
+      <p class="note">Every recorded run is listed, including runs made under earlier definitions of the format. The perception format is the version of the snapshot definition the run used; the adapter's header comment in the repository defines each version.</p>`
       : '<p class="muted">No expansion runs are committed yet.</p>'}`;
 }
 

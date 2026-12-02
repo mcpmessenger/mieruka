@@ -83,6 +83,14 @@ describe('dashboard', () => {
     expect(d).toContain('Expansion baselines');
     expect(d).toContain('AX Tree (raw CDP)');
   });
+  test('the expansion table lists every committed expansion run with its perception format', () => {
+    const d = read(out, 'dashboard.html');
+    const doc = JSON.parse(fs.readFileSync(path.join(STATE, 'expansion-runs.json'), 'utf8'));
+    for (const r of doc.runs) expect(d).toContain(`/receipts/${r.receiptId}`);
+    const stamped = doc.runs.map(r => r.receipt?.stacks?.[0]?.perceptionFormat).filter(Boolean);
+    for (const f of new Set(stamped)) expect(d).toContain(`<code>${f}</code>`);
+    expect(d).toContain('not stamped (before v3)');
+  });
   test('the resume table lists every recorded pass, none dropped', () => {
     const summary = JSON.parse(fs.readFileSync(path.join(STATE, 'resume-01-summary.json'), 'utf8'));
     const d = read(out, 'dashboard.html');
