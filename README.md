@@ -65,7 +65,7 @@ Worked example: a stock Playwright MCP served over HTTP, with no adapter code.
 npx --yes @playwright/mcp@latest --headless --browser chromium --isolated --port 8931
 ```
 
-2. Start the dashboard (`npm start`) and register the stack. This is the exact body that was registered. Mieruka connects, lists the server's tools, checks that every verb maps to a tool and that each tool's required arguments are supplied, and rejects the stack with a specific reason otherwise.
+2. Start the dashboard (`npm start`) and register the stack. This is the body that was registered, with one later change: scenarios now name a form field by its label (its accessible name, for example `Customer name`), so the `type` target is `internal:label="{{field}}"i` (the selector Playwright's `getByLabel` uses). The P4 proof receipts were produced with the earlier DOM-attribute target `[name={{field}}]`. Mieruka connects, lists the server's tools, checks that every verb maps to a tool and that each tool's required arguments are supplied, and rejects the stack with a specific reason otherwise.
 
 ```json
 {
@@ -95,7 +95,7 @@ npx --yes @playwright/mcp@latest --headless --browser chromium --isolated --port
       "tool": "browser_type",
       "args": {
         "element": "{{field}} input",
-        "target": "[name={{field}}]",
+        "target": "internal:label=\"{{field}}\"i",
         "text": "{{text}}"
       }
     },

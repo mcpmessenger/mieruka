@@ -44,6 +44,7 @@ const ECHO = '{ "args": {}, "form": { "comments": "s1-batch4", "custname": "Mier
 export function idAddressedServer({ firstId = 132 } = {}) {
   const typed = {};
   const ids = { custname: firstId, custtel: firstId + 3, custemail: firstId + 6, comments: firstId + 36 };
+  const labels = { custname: 'Customer name:', custtel: 'Telephone:', custemail: 'E-mail address:', comments: 'Delivery instructions:' };
   const submitId = firstId + 96;
   let page = 'start';
   const footer = n => `\n# glazyr seq=1 level=standard read_ms=1 tokens_this_read=${n} tokens_served_total=${n}`;
@@ -57,7 +58,7 @@ export function idAddressedServer({ firstId = 132 } = {}) {
     handler(name, a) {
       if (name === 'glazyr_navigate') { page = 'form'; return `# url: ${a.url} | title: Form${footer(72)}`; }
       if (name === 'glazyr_peek') {
-        const lines = Object.entries(ids).map(([f, id]) => `      [${id}] input INPUT_TEXT name='${f}' label='${f}:'`);
+        const lines = Object.entries(ids).map(([f, id]) => `      [${id}] input INPUT_TEXT name='${f}' label='${labels[f]}'`);
         return `# url: ${FORM_PAGE_URL}\nroot\n  form action='/post'\n${lines.join('\n')}\n      [${submitId}] input BUTTON_SUBMIT name=''\n        text 'Submit order'${footer(378)}`;
       }
       if (name === 'glazyr_type') {

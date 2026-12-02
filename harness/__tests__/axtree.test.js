@@ -89,6 +89,20 @@ describe('resolution by name', () => {
     expect(resolveByName(tree, 'nonexistent')).toBeNull();
     expect(resolveByName(tree, '   ')).toBeNull();
   });
+  test('S1 fields resolve by their accessible names on the httpbin form tree', () => {
+    const form = buildAxTree([
+      n(1, 'RootWebArea', 'Form', { childIds: ['2', '3', '4', '5', '6'] }),
+      n(2, 'textbox', 'Customer name:', { parentId: '1', backendDOMNodeId: 2 }),
+      n(3, 'textbox', 'Telephone:', { parentId: '1', backendDOMNodeId: 3 }),
+      n(4, 'textbox', 'E-mail address:', { parentId: '1', backendDOMNodeId: 4 }),
+      n(5, 'textbox', 'Delivery instructions:', { parentId: '1', backendDOMNodeId: 5, properties: [{ name: 'multiline', value: { type: 'boolean', value: true } }] }),
+      n(6, 'button', 'Submit order', { parentId: '1', backendDOMNodeId: 6 }),
+    ]);
+    const roles = new Set(['textbox', 'searchbox', 'combobox', 'spinbutton']);
+    for (const [label, id] of [['Customer name', 2], ['Telephone', 3], ['E-mail address', 4], ['Delivery instructions', 5]]) {
+      expect(resolveByName(form, label, { roles }).backendDOMNodeId).toBe(id);
+    }
+  });
   test('a DOM attribute name is not an accessible name', () => {
     expect(resolveByName(tree, 'custname')).toBeNull();
   });

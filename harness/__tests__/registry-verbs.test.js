@@ -9,7 +9,7 @@ import { getPresets } from '../registry/presets.js';
 import { connectStack } from '../registry/connect.js';
 import { createCounter, freeEncoder } from '../counter.js';
 import { verify } from '../verifier.js';
-import { VERB_SCENARIOS, UNSUPPORTED_SCENARIOS, scenarioProblem, S1_FORM_VALUES } from '../registry/scenarios.js';
+import { VERB_SCENARIOS, UNSUPPORTED_SCENARIOS, scenarioProblem, S1_FORM_VALUES, S1_LEGACY_FIELD } from '../registry/scenarios.js';
 import { idAddressedServer, selectorAddressedServer } from '../test-support/fake-mcp.js';
 
 afterAll(() => freeEncoder());
@@ -91,8 +91,8 @@ describe('tool-map translation: Glazyr preset (id-addressed, uses bind)', () => 
     const { v, client, counter } = await open('glazyr', server);
     await v.navigate('https://httpbin.org/forms/post');
     await v.read();
-    await v.type('custname', 'Mieruka');
-    await v.type('custemail', 'test@mieruka.dev');
+    await v.type('Customer name', 'Mieruka');
+    await v.type('E-mail address', 'test@mieruka.dev');
     await v.submit();
     await client.close();
 
@@ -145,7 +145,7 @@ describe('tool-map translation: Glazyr preset (id-addressed, uses bind)', () => 
 
   test('typing before any read fails the same way', async () => {
     const { v, client } = await open('glazyr', idAddressedServer());
-    await expect(v.type('custname', 'x')).rejects.toBeInstanceOf(VerbError);
+    await expect(v.type('Customer name', 'x')).rejects.toBeInstanceOf(VerbError);
     await client.close();
   });
 });
@@ -160,14 +160,14 @@ describe('tool-map translation: Playwright preset (selector-addressed, plain tem
     const { v, client } = await open('playwright', server);
     await v.navigate('https://httpbin.org/forms/post');
     await v.read();
-    await v.type('custname', 'Mieruka');
+    await v.type('Customer name', 'Mieruka');
     await v.click('Submit order');
     await v.submit();
     await client.close();
     expect(server.calls).toEqual([
       { name: 'browser_navigate', args: { url: 'https://httpbin.org/forms/post' } },
       { name: 'browser_snapshot', args: {} },
-      { name: 'browser_type', args: { element: 'custname input', target: '[name=custname]', text: 'Mieruka' } },
+      { name: 'browser_type', args: { element: 'Customer name input', target: 'internal:label="Customer name"i', text: 'Mieruka' } },
       { name: 'browser_click', args: { element: 'Submit order', target: 'text=Submit order' } },
       { name: 'browser_click', args: { element: 'Submit button', target: 'button[type=submit], input[type=submit], button:not([type])' } },
     ]);
@@ -183,7 +183,7 @@ describe('engine behaviour', () => {
     // node 999 does not exist on the fake server: force it through a stack whose type binds a fixed id
     const stack = { ...preset('glazyr'), toolMap: { ...preset('glazyr').toolMap, type: { tool: 'glazyr_type', args: { node_id: 999, text: '{{text}}' } } } };
     const v2 = createVerbSession({ stack, client, counter: createCounter() });
-    await expect(v2.type('custname', 'x')).rejects.toThrow(/verb "type" \(tool "glazyr_type"\): the server reported an error: Glazyr: no element with id 999/);
+    await expect(v2.type('Customer name', 'x')).rejects.toThrow(/verb "type" \(tool "glazyr_type"\): the server reported an error: Glazyr: no element with id 999/);
     await client.close();
   });
 
@@ -261,8 +261,15 @@ describe('verb-level scenarios', () => {
     expect(scenarioProblem('s1')).toBeNull();
   });
 
-  test('S1 form values match the legacy scenario file', () => {
+  test('S1 form values match the legacy scenario file (same values, fields named by label)', () => {
     const legacy = readFileSync(new URL('../scenarios/s1.js', import.meta.url), 'utf8');
-    for (const [k, v] of Object.entries(S1_FORM_VALUES)) expect(legacy).toMatch(new RegExp(`${k}:\\s*'${v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}'`));
+    expect(Object.keys(S1_LEGACY_FIELD).sort()).toEqual(Object.keys(S1_FORM_VALUES).sort());
+    for (const [label, v] of Object.entries(S1_FORM_VALUES)) expect(legacy).toMatch(new RegExp(`${S1_LEGACY_FIELD[label]}:\\s*'${v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}'`));
+  });
+  test('S1 names fields by accessible name only: no DOM attribute names', () => {
+    for (const label of Object.keys(S1_FORM_VALUES)) {
+      expect(label).toMatch(/^[A-Z][A-Za-z -]+$/);
+      expect(Object.values(S1_LEGACY_FIELD)).not.toContain(label);
+    }
   });
 });

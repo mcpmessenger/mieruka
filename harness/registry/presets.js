@@ -37,7 +37,8 @@ const GLAZYR = {
     type: {
       tool: 'glazyr_type',
       args: { node_id: '{{bind.node|int}}', text: '{{text}}' },
-      bind: { node: { from: 'read', pattern: "\\[(\\d+)\\] input \\w+ name='{{field}}'" } },
+      // a field is named by its label (accessible name), which Glazyr prints as label='...'
+      bind: { node: { from: 'read', pattern: "\\[(\\d+)\\] input \\w+ name='[^'\\n]*' label='{{field}}" } },
     },
     submit: {
       tool: 'glazyr_click',
@@ -62,7 +63,8 @@ const PLAYWRIGHT = {
     navigate: { tool: 'browser_navigate', args: { url: '{{url}}' } },
     read: { tool: 'browser_snapshot', args: {} },
     click: { tool: 'browser_click', args: { element: '{{target}}', target: 'text={{target}}' } },
-    type: { tool: 'browser_type', args: { element: '{{field}} input', target: '[name={{field}}]', text: '{{text}}' } },
+    // a field is named by its label; internal:label is the selector Playwright's getByLabel() uses
+    type: { tool: 'browser_type', args: { element: '{{field}} input', target: 'internal:label="{{field}}"i', text: '{{text}}' } },
     submit: { tool: 'browser_click', args: { element: 'Submit button', target: 'button[type=submit], input[type=submit], button:not([type])' } },
     extract: { from: 'read' },
   },

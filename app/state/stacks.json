@@ -53,7 +53,7 @@
           "bind": {
             "node": {
               "from": "read",
-              "pattern": "\\[(\\d+)\\] input \\w+ name='{{field}}'"
+              "pattern": "\\[(\\d+)\\] input \\w+ name='[^'\\n]*' label='{{field}}"
             }
           }
         },
@@ -110,7 +110,7 @@
           "tool": "browser_type",
           "args": {
             "element": "{{field}} input",
-            "target": "[name={{field}}]",
+            "target": "internal:label=\"{{field}}\"i",
             "text": "{{text}}"
           }
         },

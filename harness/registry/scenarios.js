@@ -15,12 +15,21 @@ import { TARGET_URL as S4_URL, EXPECTED_TEXT as S4_TEXT } from '../scenarios/s4.
 import { detectSubmitSuccess } from '../scenarios/httpbin.js';
 import { escapeRegExp } from './template.js';
 
-// Same values as harness/scenarios/s1.js (not exported there); a test keeps them in step.
+// Fields are named the way a user sees them: by their accessible name (the label on the page),
+// never by a DOM attribute. Every stack can resolve a label; not every stack sees DOM attributes.
+// Values are the same as harness/scenarios/s1.js (a test keeps them in step); S1_LEGACY_FIELD maps
+// each label to the form field the legacy script fills, for that test only.
 export const S1_FORM_VALUES = {
-  custname: 'Mieruka',
-  custtel: '555-0100',
-  custemail: 'test@mieruka.dev',
-  comments: 's1-batch4',
+  'Customer name': 'Mieruka',
+  'Telephone': '555-0100',
+  'E-mail address': 'test@mieruka.dev',
+  'Delivery instructions': 's1-batch4',
+};
+export const S1_LEGACY_FIELD = {
+  'Customer name': 'custname',
+  'Telephone': 'custtel',
+  'E-mail address': 'custemail',
+  'Delivery instructions': 'comments',
 };
 
 export const VERB_SCENARIOS = {
