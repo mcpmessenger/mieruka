@@ -134,6 +134,16 @@
       "adapter": "cdp",
       "engine": "legacy",
       "headers": []
+    },
+    {
+      "id": "axtree",
+      "name": "AX Tree (raw CDP)",
+      "builtin": true,
+      "expansion": true,
+      "transport": "builtin",
+      "adapter": "axtree",
+      "engine": "adapter",
+      "headers": []
     }
   ]
 }

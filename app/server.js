@@ -228,7 +228,7 @@ function renderRun() {
   let stackList = getPresets();
   try { stackList = loadStacks(); } catch { /* fall back to presets */ }
   const stackOpts = '<option value="">All built-in stacks (three-way benchmark)</option>' +
-    stackList.map(st => `<option value="${escHtml(st.id)}">${escHtml(st.name)}${st.builtin ? '' : ' (registered)'}</option>`).join('');
+    stackList.map(st => `<option value="${escHtml(st.id)}">${escHtml(st.name)}${st.expansion ? ' (expansion baseline)' : st.builtin ? '' : ' (registered)'}</option>`).join('');
   return page('Run', `
     <h1>Benchmark Run</h1>
     <p class="subtitle">Run the same task through Glazyr, Playwright MCP, and raw CDP — count every token.</p>
@@ -298,6 +298,7 @@ function renderReceipt(runId) {
   }
 
   const r  = run.receipt;
+  const single = r.stacks.length === 1;   // a one-stack receipt has nothing to be compared with
   const sc = run.scenarioId;
 
   const stackRows = r.stacks.map(s => {
@@ -310,7 +311,7 @@ function renderReceipt(runId) {
       : '';
     return `
     <tr class="${isWinner ? 'winner-row' : ''}">
-      <td><strong>${s.stack}</strong>${isWinner ? ' <span class="badge">winner</span>' : ''}</td>
+      <td><strong>${s.stack}</strong>${isWinner && !single ? ' <span class="badge">winner</span>' : ''}</td>
       <td class="num">${invalid ? '—' : s.tokensTotal.toLocaleString()}</td>
       <td class="num">${tpct}</td>
       <td class="num">${cost}</td>
@@ -328,7 +329,7 @@ function renderReceipt(runId) {
       <span><strong>Scenario:</strong> ${sc.toUpperCase()} — ${SCENARIO_LABELS[sc] ?? sc}</span>
       <span><strong>Model:</strong> ${run.model}</span>
       <span><strong>Run:</strong> <code>${run.runId.slice(0, 8)}</code></span>
-      <span><strong>Winner:</strong> <strong class="winner">${r.winner}</strong></span>
+      ${single ? '' : `<span><strong>Winner:</strong> <strong class="winner">${r.winner}</strong></span>`}
     </div>
 
     <div class="savings-headline">
@@ -480,7 +481,7 @@ function renderStacks() {
       : `<button class="btn-secondary sm stack-delete" data-id="${escHtml(st.id)}">Delete</button>`;
     return `
     <tr>
-      <td><strong>${escHtml(st.name)}</strong>${st.builtin ? ' <span class="badge">preset</span>' : ''}<div class="muted"><code>${escHtml(st.id)}</code></div></td>
+      <td><strong>${escHtml(st.name)}</strong>${st.expansion ? ' <span class="badge">expansion baseline</span>' : st.builtin ? ' <span class="badge">preset</span>' : ''}<div class="muted"><code>${escHtml(st.id)}</code></div></td>
       <td>${escHtml(st.transport)}</td>
       <td class="break"><code>${escHtml(where(st))}</code></td>
       ${status}
@@ -536,7 +537,7 @@ function renderStacks() {
       <thead><tr><th>Stack</th><th>Scenario</th><th>Result</th><th>Tokens</th><th>Reason</th><th></th></tr></thead>
       <tbody>${recentRows || '<tr><td colspan="6" class="muted">No registry runs yet. Pick a stack on the <a href="/">Run</a> page.</td></tr>'}</tbody>
     </table>
-    <p class="note">Registry runs speak the six verbs only, so scenarios S1 and S4 are available. Built-in three-way runs on the Run page are unchanged.</p>
+    <p class="note">Registry runs speak the six verbs only, so scenarios S1 and S4 are available. Built-in three-way runs on the Run page are unchanged. An expansion baseline is measured on its own: its runs are stored separately and are not part of the three-way totals.</p>
   `);
 }
 // ── History page ──────────────────────────────────────────────────────────────

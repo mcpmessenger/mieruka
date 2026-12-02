@@ -29,6 +29,8 @@ import { chooseEngine } from '../harness/registry-run.js';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.join(HERE, '..');
 export const RECEIPTS_FILE = path.join(HERE, 'state', 'receipts.json');
+// Expansion baselines (stacks flagged `expansion`) keep their runs in their own file.
+export const EXPANSION_FILE = path.join(HERE, 'state', 'expansion-runs.json');
 const MAX_KEPT_RUNS = 200;
 const KILL_GRACE_MS = 30_000;
 
@@ -65,6 +67,7 @@ export function spawnRunner({ timeoutMs, stacksFile, waitLockMs }) {
 export function mountStackApi(app, opts = {}) {
   const stacksFile = opts.stacksFile ?? STACKS_FILE;
   const receiptsFile = opts.receiptsFile ?? RECEIPTS_FILE;
+  const expansionFile = opts.expansionFile ?? EXPANSION_FILE;
   const config = opts.config ?? loadConfig();
   const timeoutMs = Number(opts.timeoutMs ?? process.env.MIERUKA_RUN_TIMEOUT_MS ?? 300_000);
   const runner = opts.runner ?? spawnRunner({ timeoutMs, stacksFile });
@@ -72,29 +75,32 @@ export function mountStackApi(app, opts = {}) {
   const stdioEnabled = () => (opts.allowStdio ?? process.env.MIERUKA_ALLOW_STDIO_STACKS === '1');
   const storeOpts = { file: stacksFile };
 
-  // ── receipts store ───────────────────────────────────────────────────────────
-  const readRuns = () => {
-    if (!fs.existsSync(receiptsFile)) return [];
-    try { return JSON.parse(fs.readFileSync(receiptsFile, 'utf8')).runs ?? []; } catch { return []; }
+  // ── run stores: receipts.json (registry runs) and expansion-runs.json (expansion baselines) ──
+  const readFileRuns = file => {
+    if (!fs.existsSync(file)) return [];
+    try { return JSON.parse(fs.readFileSync(file, 'utf8')).runs ?? []; } catch { return []; }
   };
-  const writeRuns = runs => {
-    fs.mkdirSync(path.dirname(receiptsFile), { recursive: true });
-    const tmp = `${receiptsFile}.${process.pid}.tmp`;
+  const writeFileRuns = (file, runs) => {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const tmp = `${file}.${process.pid}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify({ version: 1, runs: runs.slice(-MAX_KEPT_RUNS) }, null, 2));
-    fs.renameSync(tmp, receiptsFile);
+    fs.renameSync(tmp, file);
   };
+  const readRuns = () => [...readFileRuns(receiptsFile), ...readFileRuns(expansionFile)]
+    .sort((a, b) => String(a.startedAt ?? '').localeCompare(String(b.startedAt ?? '')));
   const upsert = rec => {
-    const runs = readRuns();
+    const file = rec.expansion === true ? expansionFile : receiptsFile;
+    const runs = readFileRuns(file);
     const i = runs.findIndex(r => r.receiptId === rec.receiptId);
     if (i === -1) runs.push(rec); else runs[i] = rec;
-    writeRuns(runs);
+    writeFileRuns(file, runs);
   };
   // A server restart abandons in-flight runs; say so instead of leaving them "running".
-  {
-    const runs = readRuns();
+  for (const file of [receiptsFile, expansionFile]) {
+    const runs = readFileRuns(file);
     let dirty = false;
     for (const r of runs) if (r.status === 'running') { r.status = 'failed'; r.error = 'the server restarted while this run was in progress'; r.finishedAt = new Date().toISOString(); dirty = true; }
-    if (dirty) writeRuns(runs);
+    if (dirty) writeFileRuns(file, runs);
   }
   let queue = Promise.resolve();   // one registry run at a time in this process (the machine lock covers other processes)
 
@@ -142,14 +148,14 @@ export function mountStackApi(app, opts = {}) {
     if (typeof model !== 'string' || !(model in config.modelRate)) return bad(res, 400, { code: 'unknown-model', message: `unknown model "${model}"` });
     const chosen = chooseEngine(stack, undefined);
     if (chosen.error) return bad(res, 400, { code: 'bad-engine', message: chosen.error });
-    if (chosen.engine === 'verbs') {
+    if (chosen.engine === 'verbs' || chosen.engine === 'adapter') {
       const why = scenarioProblem(scenarioId);
       if (why) return bad(res, 400, { code: 'unsupported-scenario', message: why });
     } else if (!['s1', 's2', 's3', 's4'].includes(scenarioId)) {
       return bad(res, 400, { code: 'unknown-scenario', message: `unknown scenario "${scenarioId}"` });
     }
     const receiptId = uuidv4();
-    const rec = { receiptId, stackId, scenarioId, model, status: 'running', startedAt: new Date().toISOString(), finishedAt: null, error: null, receipt: null, result: null };
+    const rec = { receiptId, stackId, scenarioId, model, status: 'running', ...(stack.expansion ? { expansion: true } : {}), startedAt: new Date().toISOString(), finishedAt: null, error: null, receipt: null, result: null };
     upsert(rec);
     queue = queue.then(async () => {
       let out;

@@ -39,6 +39,9 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 /** Which engine runs this stack: explicit request, else legacy for built-ins and verbs for user stacks. */
 export function chooseEngine(stack, requested) {
+  if (stack.engine === 'adapter') {
+    return requested && requested !== 'adapter' ? { error: `stack "${stack.id}" runs through its own adapter (engine "adapter"); engine "${requested}" does not apply` } : { engine: 'adapter' };
+  }
   if (requested && !['verbs', 'legacy'].includes(requested)) return { error: `unknown engine "${requested}" (verbs or legacy)` };
   const engine = requested ?? (stack.builtin ? 'legacy' : 'verbs');
   if (engine === 'legacy' && !stack.builtin) return { error: `stack "${stack.id}" is a user stack; the legacy engine only runs the built-in stacks` };
@@ -73,7 +76,7 @@ async function main() {
   const chosen = chooseEngine(stack, arg('--engine'));
   if (chosen.error) refuse(chosen.error);
   const { engine } = chosen;
-  if (engine === 'verbs') { const why = scenarioProblem(scenarioId); if (why) refuse(why); }
+  if (engine === 'verbs' || engine === 'adapter') { const why = scenarioProblem(scenarioId); if (why) refuse(why); }
   if (engine === 'legacy' && !['s1', 's2', 's3', 's4'].includes(scenarioId)) refuse(`unknown scenario "${scenarioId}"`);
 
   const finish = (result, extra = {}, { persist = true } = {}) => {
@@ -122,9 +125,16 @@ async function main() {
   const clientStartMs = Date.now();
   live.startMs = clientStartMs;
   try {
-    client = await connectStack(stack);
-    const session = createVerbSession({ stack, client, counter });
-    await VERB_SCENARIOS[scenarioId].run(session, ctx);
+    if (engine === 'adapter') {
+      // Built-in adapter (AX tree): same six-verb scenario script, its own connection to the browser.
+      if (stack.adapter !== 'axtree') throw new Error(`unknown adapter "${stack.adapter}"`);
+      const { runAxtreeSession } = await import('./adapters/axtree.js');
+      await runAxtreeSession({ counter, run: session => VERB_SCENARIOS[scenarioId].run(session, ctx) });
+    } else {
+      client = await connectStack(stack);
+      const session = createVerbSession({ stack, client, counter });
+      await VERB_SCENARIOS[scenarioId].run(session, ctx);
+    }
   } catch (e) {
     error = e;
   } finally {

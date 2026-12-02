@@ -62,7 +62,7 @@ describe('store', () => {
 describe('presets', () => {
   test('built-ins are marked and raw CDP runs on the legacy engine', () => {
     const p = getPresets();
-    expect(p.map(s => s.id)).toEqual(['glazyr', 'playwright', 'cdp']);
+    expect(p.map(s => s.id)).toEqual(['glazyr', 'playwright', 'cdp', 'axtree']);
     expect(p.every(s => s.builtin === true)).toBe(true);
     expect(p[2].transport).toBe('builtin');
   });

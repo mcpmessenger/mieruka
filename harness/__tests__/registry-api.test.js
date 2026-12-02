@@ -29,6 +29,7 @@ async function boot(extra = {}, seed = null) {
     config,
     stacksFile: path.join(dir, 'stacks.json'),
     receiptsFile: path.join(dir, 'receipts.json'),
+    expansionFile: path.join(dir, 'expansion-runs.json'),
     runner: async a => { runnerCalls.push(a); return runnerImpl(a); },
     connectOpts: { transportFactory: selectorAddressedServer().transportFactory },
     ...extra,
@@ -51,7 +52,7 @@ describe('stacks', () => {
   test('GET lists the built-in presets first', async () => {
     const r = await call('GET', '/api/stacks');
     expect(r.status).toBe(200);
-    expect(r.json.stacks.map(s => s.id)).toEqual(['glazyr', 'playwright', 'cdp']);
+    expect(r.json.stacks.map(s => s.id)).toEqual(['glazyr', 'playwright', 'cdp', 'axtree']);
   });
   test('POST registers a valid stack and GET lists it after the presets', async () => {
     const r = await call('POST', '/api/stacks', body());
@@ -59,8 +60,8 @@ describe('stacks', () => {
     expect(r.json.stack.id).toBe('proof-stack');
     expect(r.json.validation.status).toBe('valid');
     const list = await call('GET', '/api/stacks');
-    expect(list.json.stacks.map(s => s.id)).toEqual(['glazyr', 'playwright', 'cdp', 'proof-stack']);
-    expect(JSON.parse(fs.readFileSync(path.join(dir, 'stacks.json'), 'utf8')).stacks).toHaveLength(4);
+    expect(list.json.stacks.map(s => s.id)).toEqual(['glazyr', 'playwright', 'cdp', 'axtree', 'proof-stack']);
+    expect(JSON.parse(fs.readFileSync(path.join(dir, 'stacks.json'), 'utf8')).stacks).toHaveLength(5);
   });
   test('duplicate id is 409; preset id is 400', async () => {
     await call('POST', '/api/stacks', body());
@@ -81,7 +82,7 @@ describe('stacks', () => {
       expect(r.status).toBe(422);
       expect(r.json.error.message).toMatch(/metadata|link-local|blocked|not allowed/i);
     }
-    expect((await call('GET', '/api/stacks')).json.stacks).toHaveLength(3);
+    expect((await call('GET', '/api/stacks')).json.stacks).toHaveLength(4);
   });
   test('a server missing a mapped tool is rejected with verb and tool', async () => {
     const map = { ...playwrightMap, read: { ...playwrightMap.read, tool: 'no_such_tool' } };
@@ -99,7 +100,7 @@ describe('stacks', () => {
     expect((await call('DELETE', '/api/stacks/glazyr')).status).toBe(403);
     expect((await call('DELETE', '/api/stacks/nope')).status).toBe(404);
     expect((await call('DELETE', '/api/stacks/proof-stack')).status).toBe(200);
-    expect((await call('GET', '/api/stacks')).json.stacks).toHaveLength(3);
+    expect((await call('GET', '/api/stacks')).json.stacks).toHaveLength(4);
   });
 });
 
@@ -119,6 +120,28 @@ describe('runs and receipts', () => {
     expect(rc.json.runId).toBe(id);
     expect(rc.json.model).toBe('gpt-4o');
     expect(runnerCalls[0]).toMatchObject({ stackId: 'proof-stack', scenarioId: 's1', model: 'gpt-4o' });
+  });
+  test('an expansion baseline run is stored in expansion-runs.json, never in receipts.json, and its receipt is served', async () => {
+    const r = await call('POST', '/api/runs', { stackId: 'axtree', scenarioId: 's4' });
+    expect(r.status).toBe(202);
+    const st = await settle(r.json.receiptId);
+    expect(st.status).toBe('done');
+    expect(st.expansion).toBe(true);
+    expect(fs.existsSync(path.join(dir, 'receipts.json'))).toBe(false);
+    const stored = JSON.parse(fs.readFileSync(path.join(dir, 'expansion-runs.json'), 'utf8')).runs;
+    expect(stored.map(x => x.receiptId)).toEqual([r.json.receiptId]);
+    const rc = await call('GET', `/api/receipts/${r.json.receiptId}`);
+    expect(rc.status).toBe(200);
+    expect(rc.json.stacks[0].stack).toBe('axtree');
+    // a core preset still goes to receipts.json
+    const g = await call('POST', '/api/runs', { stackId: 'glazyr', scenarioId: 's1' });
+    await settle(g.json.receiptId);
+    expect(JSON.parse(fs.readFileSync(path.join(dir, 'receipts.json'), 'utf8')).runs).toHaveLength(1);
+  });
+  test('the AX baseline is limited to the six-verb scenarios', async () => {
+    const r = await call('POST', '/api/runs', { stackId: 'axtree', scenarioId: 's3' });
+    expect(r.status).toBe(400);
+    expect(r.json.error.code).toBe('unsupported-scenario');
   });
   test('model defaults to the configured default', async () => {
     const r = await call('POST', '/api/runs', { stackId: 'glazyr', scenarioId: 's1' });

@@ -13,7 +13,7 @@
 
 import { PINNED_INSTALL, PINNED_HOME } from '../adapters/glazyr.js';
 
-export const PRESET_IDS = ['glazyr', 'playwright', 'cdp'];
+export const PRESET_IDS = ['glazyr', 'playwright', 'cdp', 'axtree'];
 
 const GLAZYR = {
   id: 'glazyr',
@@ -78,7 +78,20 @@ const CDP = {
   headers: [],
 };
 
+// Expansion baseline #1: the accessibility tree is the only page representation and the only way to find
+// elements. Not an MCP server: it runs the six-verb scenarios through harness/adapters/axtree.js.
+const AXTREE = {
+  id: 'axtree',
+  name: 'AX Tree (raw CDP)',
+  builtin: true,
+  expansion: true,
+  transport: 'builtin',
+  adapter: 'axtree',
+  engine: 'adapter',
+  headers: [],
+};
+
 /** Fresh deep copies, so callers can never mutate the canonical definitions. */
 export function getPresets() {
-  return [GLAZYR, PLAYWRIGHT, CDP].map(p => JSON.parse(JSON.stringify(p)));
+  return [GLAZYR, PLAYWRIGHT, CDP, AXTREE].map(p => JSON.parse(JSON.stringify(p)));
 }
