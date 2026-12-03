@@ -53,6 +53,40 @@ test('wherever a cap is shown, the page says it is checked after each tool call'
   for (const html of [receipt, renderRunPage(), renderEditionPage(edition)]) expect(html).toContain(CAP_NOTE);
 });
 
+test('the edition page says scripted scenarios make no model calls, and shows each failed run\'s reason', async () => {
+  const { SCRIPTED_NOTE, renderEditionPage } = await import('../app/public/render-hosted.js');
+  const ed = { ...edition, runs: [...edition.runs, { scenarioId: 's3', stack: 'glazyr', engine: 'legacy', status: 'done', tokensTotal: 634, latencyMs: 1, success: false, receiptId: 'cccccccc-1111-2222-3333-444444444444', note: 'Launcher kill not confirmed before resume (no kill record)' }] };
+  const html = renderEditionPage(ed);
+  expect(SCRIPTED_NOTE).toMatch(/^Scripted scenarios make no model calls/);
+  expect(html).toContain(SCRIPTED_NOTE.replace(/'/g, '&#39;'));
+  expect(html).toContain('Reason: Launcher kill not confirmed before resume (no kill record)');
+});
+
+test('hosted editions: MCP start-up allowance from the environment only; local runs keep the SDK default', async () => {
+  const { connectTimeoutFromEnv } = await import('../harness/adapters/mcp-client.js');
+  expect(connectTimeoutFromEnv({})).toBeNull();
+  expect(connectTimeoutFromEnv({ MIERUKA_MCP_CONNECT_TIMEOUT_MS: 'x' })).toBeNull();
+  expect(connectTimeoutFromEnv({ MIERUKA_MCP_CONNECT_TIMEOUT_MS: '180000' })).toBe(180000);
+  const src = fs.readFileSync(path.join(ROOT, 'harness', 'adapters', 'mcp-client.js'), 'utf8');
+  expect(src).toMatch(/client\.connect\(transport, connectTimeoutMs \? \{ timeout: connectTimeoutMs \} : undefined\)/);
+});
+
+test('the supervisor runs one legacy stack per box, sets the start-up allowance, and keeps the harness error', () => {
+  const src = fs.readFileSync(path.join(ROOT, 'infra', 'box', 'supervisor.mjs'), 'utf8');
+  const ed = src.slice(src.indexOf('async function jobEdition'), src.indexOf('/** Destinations the egress rules refused'));
+  expect(ed).toMatch(/\['--stacks', job\.stack\]/);
+  expect(ed).toMatch(/MIERUKA_MCP_CONNECT_TIMEOUT_MS: String\(EDITION_CONNECT_TIMEOUT_MS\)/);
+  expect(src).toMatch(/EDITION_CONNECT_TIMEOUT_MS = 180_000/);
+  expect(ed).not.toMatch(/results = loadResults\(runId\);\n\s*receipt = computeReceipt\(results, loadConfig\(\)\);\n\s*\}\n\s*\}/);   // loadResults no longer throws out of the job
+  expect(ed).toMatch(/error: runError/);
+  expect(ed).toMatch(/stderrTail: stderr\.slice/);
+  // the helper that pulls the harness's own error line
+  const fnSrc = src.slice(src.indexOf('export function harnessError'), src.indexOf('async function jobEdition'));
+  const harnessError = new Function(`${fnSrc.replace('export ', '')}; return harnessError;`)();
+  expect(harnessError('RUN_ID=x', 'Harness error: McpError: MCP error -32001: Request timed out\n    at ...')).toBe('harness error: McpError: MCP error -32001: Request timed out');
+  expect(harnessError('', '')).toBeNull();
+});
+
 test('the committed state builds with or without editions, and the fixture hash holds', () => {
   expect(sha(path.join(STATE, 'runs.json')).toUpperCase()).toBe('FE4E4766BC58C77EF566C63CF8DFD40BBEE26487948C2EBA4C294D7348455582');
 });

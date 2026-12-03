@@ -22,6 +22,12 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
  * @property {function(): Promise<Array<{name:string}>>} listTools
  */
 
+/** MIERUKA_MCP_CONNECT_TIMEOUT_MS as a positive integer, or null (unset or malformed: the SDK default). */
+export function connectTimeoutFromEnv(env = process.env) {
+  const n = Number(env.MIERUKA_MCP_CONNECT_TIMEOUT_MS);
+  return Number.isInteger(n) && n > 0 ? n : null;
+}
+
 /**
  * Spawn an MCP server and return a connected client.
  *
@@ -40,7 +46,10 @@ export async function createMcpClient({ command, args, env }) {
     { capabilities: {} },
   );
 
-  await client.connect(transport);
+  // Hosted editions set MIERUKA_MCP_CONNECT_TIMEOUT_MS: a fresh runner box can take longer than the
+  // SDK's 60 s default to answer initialize. Unset (local runs), the SDK default applies as before.
+  const connectTimeoutMs = connectTimeoutFromEnv();
+  await client.connect(transport, connectTimeoutMs ? { timeout: connectTimeoutMs } : undefined);
 
   return {
     async callTool(name, toolArgs = {}) {

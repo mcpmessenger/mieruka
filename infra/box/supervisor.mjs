@@ -124,6 +124,15 @@ async function jobSmoke(job, cfg) {
   return { status: results.every(r => r.asExpected) ? 'done' : 'failed', egress, smoke: results };
 }
 
+export const LEGACY_STACKS = ['glazyr', 'playwright', 'cdp'];
+export const EDITION_CONNECT_TIMEOUT_MS = 180_000;
+
+/** The harness's own "Harness error: ..." line (harness/index.js), from stdout or stderr. */
+export function harnessError(stdout, stderr) {
+  const m = `${stderr ?? ''}\n${stdout ?? ''}`.match(/Harness error: ([^\n]+)/);
+  return m ? `harness error: ${m[1].trim().slice(0, 500)}` : null;
+}
+
 async function jobEdition(job, cfg) {
   const scenarioId = job.scenarioId;
   if (!EDITION_HOSTS[scenarioId]) throw new Error(`unknown scenario ${scenarioId}`);
@@ -131,29 +140,38 @@ async function jobEdition(job, cfg) {
   const allow = await resolveAllowed(EDITION_HOSTS[scenarioId]);
   const egress = installEgress(allow, cfg);
   const cap = CAPS.edition;
-  const tokenEnv = { MIERUKA_TOKEN_CAP: String(cap.tokens) };
-  let receipt, results, runId, stderr = '', killedBy = null;
+  // the token ceiling, and a start-up allowance for MCP servers on a fresh box (the SDK default is 60 s)
+  const tokenEnv = { MIERUKA_TOKEN_CAP: String(cap.tokens), MIERUKA_MCP_CONNECT_TIMEOUT_MS: String(EDITION_CONNECT_TIMEOUT_MS) };
+  if (job.engine !== 'axtree' && job.stack !== undefined && !LEGACY_STACKS.includes(job.stack)) throw new Error(`unknown stack ${job.stack} (one of ${LEGACY_STACKS.join(', ')})`);
+  let receipt, results, runId, stderr = '', killedBy = null, runError = null;
   if (job.engine === 'axtree') {
     const out = `/tmp/mieruka-${job.jobId}.json`;
     fs.writeFileSync(out, ''); fs.chownSync(out, runnerIds().uid, runnerIds().gid);
     const r = await runAsRunner(['node', 'harness/registry-run.js', '--stack', 'axtree', '--scenario', scenarioId, '--receipt', job.jobId, '--out', out, '--timeout-ms', String(cap.wallClockMs - 30_000)], { timeoutMs: cap.wallClockMs, env: tokenEnv });
     stderr = r.stderr; killedBy = r.killedBy;
-    const doc = JSON.parse(fs.readFileSync(out, 'utf8') || '{}');
+    let doc = {};
+    try { doc = JSON.parse(fs.readFileSync(out, 'utf8') || '{}'); } catch (e) { runError = `the AX run's output could not be read: ${e.message}`; }
     receipt = doc.receipt ?? null; results = doc.results ?? []; runId = doc.runId ?? job.jobId;
-    if (!receipt && !killedBy) throw new Error(doc.error ?? 'the AX run produced no receipt');
+    if (!receipt && !killedBy) runError ??= doc.error ?? 'the AX run produced no receipt';
   } else {
-    const r = await runAsRunner(['node', 'harness/index.js', '--scenario', scenarioId], { timeoutMs: cap.wallClockMs, env: tokenEnv });
+    // one stack per box (--stacks): a stack that fails cannot take another stack's finished result with it
+    const stackArgs = job.stack ? ['--stacks', job.stack] : [];
+    const r = await runAsRunner(['node', 'harness/index.js', '--scenario', scenarioId, ...stackArgs], { timeoutMs: cap.wallClockMs, env: tokenEnv });
     stderr = r.stderr; killedBy = r.killedBy;
     runId = (r.stdout.match(/RUN_ID=(\S+)/) || [])[1];
+    if (r.code !== 0 && !killedBy) runError = harnessError(r.stdout, r.stderr) ?? `the harness exited with code ${r.code}`;
     if (runId && !killedBy) {
-      const { loadResults, computeReceipt, loadConfig } = await import(`${APP}/harness/reporter.js`);
-      results = loadResults(runId);
-      receipt = computeReceipt(results, loadConfig());
+      try {
+        const { loadResults, computeReceipt, loadConfig } = await import(`${APP}/harness/reporter.js`);
+        results = loadResults(runId);
+        receipt = computeReceipt(results, loadConfig());
+      } catch (e) { runError = runError ? `${runError} (then: ${e.message})` : e.message; }
     }
   }
   if (!killedBy && /TokenCapError|token cap reached/.test(stderr)) killedBy = `token cap (${cap.tokens.toLocaleString('en-US')} tokens)`;
   const status = killedBy ? 'stopped' : receipt ? 'done' : 'failed';
-  return { status, stoppedBy: killedBy, runId, receipt, results: (results ?? []).map(({ _scenarioContext, ...r }) => r), egress, stderrTail: stderr.slice(-2000) };
+  // the harness's error output is kept on the record whether or not a receipt was produced
+  return { status, stoppedBy: killedBy, runId, receipt, results: (results ?? []).map(({ _scenarioContext, ...r }) => r), egress, ...(runError ? { error: runError } : {}), stderrTail: stderr.slice(-4000) };
 }
 
 /** Destinations the egress rules refused for the runner user during this run (from the kernel log). */
