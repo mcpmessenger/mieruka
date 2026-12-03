@@ -156,6 +156,19 @@ async function jobEdition(job, cfg) {
   return { status, stoppedBy: killedBy, runId, receipt, results: (results ?? []).map(({ _scenarioContext, ...r }) => r), egress, stderrTail: stderr.slice(-2000) };
 }
 
+/** Destinations the egress rules refused for the runner user during this run (from the kernel log). */
+function egressRefusals() {
+  let lines = [];
+  try { lines = sh('journalctl', ['-k', '--no-pager', '-o', 'cat']).split('\n').filter(l => l.includes('mieruka-reject')); } catch { return { error: 'kernel log unavailable' }; }
+  const seen = new Map();
+  for (const l of lines) {
+    const dst = (l.match(/DST=(\S+)/) || [])[1], proto = (l.match(/PROTO=(\S+)/) || [])[1], port = (l.match(/DPT=(\d+)/) || [])[1];
+    const k = `${proto ?? '?'} ${dst ?? '?'}:${port ?? '-'}`;
+    seen.set(k, (seen.get(k) ?? 0) + 1);
+  }
+  return { count: lines.length, destinations: [...seen].map(([d, n]) => ({ destination: d, times: n })).slice(0, 40) };
+}
+
 async function jobTask(job, cfg) {
   const { checkTarget } = await import(`${APP}/harness/hosted/targets.js`);
   const { MODEL_API_HOSTS, redact } = await import(`${APP}/harness/hosted/providers.js`);
@@ -182,6 +195,9 @@ async function jobTask(job, cfg) {
   fs.writeFileSync(outFile, ''); fs.chownSync(outFile, uid, gid);
   const r = await runAsRunner(['node', 'harness/hosted/run-task.js', jobFile, outFile], { timeoutMs: cap.wallClockMs + 90_000, input: keyBuf });
   keyBuf.fill(0);
+  const refused = egressRefusals();
+  log('egress refusals:', JSON.stringify(refused));
+  egress.refusedDuringRun = refused;
   const doc = JSON.parse(redact(fs.readFileSync(outFile, 'utf8') || '{}', key));
   fs.rmSync(jobFile, { force: true }); fs.rmSync(outFile, { force: true });
   const stderrTail = redact(r.stderr, key).slice(-2000);

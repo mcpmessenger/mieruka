@@ -89,7 +89,7 @@ runas() { timeout 600 setpriv --reuid=runner --regid=runner --init-groups env HO
 runas npx --yes "@playwright/mcp@${PW_MCP_VERSION}" --help >/dev/null
 runas npx --yes "@playwright/mcp@latest" --help >/dev/null
 # the harness spawns "npx --yes @playwright/mcp@latest"; prove it starts with no network at all
-PW_OFFLINE_VERSION=$(timeout 120 unshare -n setpriv --reuid=runner --regid=runner --init-groups env HOME=/home/runner PATH=/usr/local/bin:/usr/bin:/bin npm_config_offline=true npx --yes @playwright/mcp@latest --version)
+PW_OFFLINE_VERSION=$(timeout 120 unshare -n setpriv --reuid=runner --regid=runner --init-groups env HOME=/home/runner PATH=/usr/local/bin:/usr/bin:/bin npm_config_offline=true npx --yes @playwright/mcp@latest --version | sed -E 's/^Version //')
 echo "playwright mcp, offline: ${PW_OFFLINE_VERSION}"
 CHROMIUM_PATH=$(find /opt/mieruka/ms-playwright -path '*chrome-linux*/chrome' -type f | head -1)
 CHROMIUM_DIR=$(basename "$(dirname "$(dirname "${CHROMIUM_PATH}")")")

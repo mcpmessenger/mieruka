@@ -71,6 +71,8 @@ describe('box egress ruleset', () => {
     expect(lines).toContain('meta skuid 999 meta l4proto tcp counter reject with tcp reset');
     expect(lines).toContain('meta skuid 999 counter reject');
     expect(rules).not.toMatch(/meta skuid 999 .*drop/);   // refusals fail fast, they never hang
+    expect(lines).toContain('meta skuid 999 limit rate 20/second log prefix "mieruka-reject " level info');
+    expect(lines.indexOf('meta skuid 999 limit rate 20/second log prefix "mieruka-reject " level info')).toBeLessThan(lines.indexOf('meta skuid 999 meta l4proto tcp counter reject with tcp reset'));
   });
   test('runner has no DNS, not even through the local stub: the stub drop comes before loopback accept', () => {
     const stub = lines.indexOf('meta skuid 999 ip daddr 127.0.0.53 counter reject');

@@ -42,6 +42,8 @@ export function egressRuleset({ runnerUid, allow, vpcCidr, s3Cidrs }) {
     `    meta skuid ${runnerUid} ip daddr @run_allow4 tcp dport { 80, 443 } accept`,
     // reject, not drop: a refused connection must fail at once (with drop, npx and Playwright MCP waited
     // on TCP retries until their start-up timed out: acceptance run 1)
+    // every refusal is logged (rate-limited) so a failed run's record names what it tried to reach
+    `    meta skuid ${runnerUid} limit rate 20/second log prefix "mieruka-reject " level info`,
     `    meta skuid ${runnerUid} meta l4proto tcp counter reject with tcp reset`,
     `    meta skuid ${runnerUid} counter reject`,
     // everyone else on the box: loopback, metadata + time sync, the VPC, S3 via its gateway
