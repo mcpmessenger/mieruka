@@ -1,0 +1,9 @@
+[Unit]
+Description=Mieruka runner hard stop 30 minutes after boot (backstop for every per-run cap)
+
+[Timer]
+OnBootSec=30min
+AccuracySec=10s
+
+[Install]
+WantedBy=timers.target

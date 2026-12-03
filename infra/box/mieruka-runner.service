@@ -1,0 +1,16 @@
+[Unit]
+Description=Mieruka runner: take one job, run it, power off (the instance terminates on shutdown)
+After=network-online.target cloud-final.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/node /opt/mieruka/box/supervisor.mjs
+StandardOutput=journal+console
+StandardError=journal+console
+SuccessAction=poweroff
+FailureAction=poweroff
+TimeoutStartSec=infinity
+
+[Install]
+WantedBy=multi-user.target

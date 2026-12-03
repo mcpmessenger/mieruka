@@ -1,0 +1,112 @@
+#!/bin/bash
+# build.sh — runs ONCE on the image builder instance (cloud-init user-data). Produces the runner box
+# image: the harness at a git commit, Node, Glazyr (pinned browser by SHA-256), Playwright MCP and its
+# Chromium (usable with no registry access), nftables, the supervisor and its systemd units.
+# Progress and the result marker go to the serial console, which the orchestrator reads.
+#   placeholders filled by infra/build-image.mjs:  __ARCHIVE_URL__  __GIT_COMMIT__
+set -euo pipefail
+exec > >(tee -a /var/log/mieruka-build.log > /dev/console) 2>&1
+trap 'echo "MIERUKA-BUILD-FAILED line ${LINENO}: ${BASH_COMMAND}"; sync; systemctl poweroff' ERR
+
+ARCHIVE_URL='__ARCHIVE_URL__'
+GIT_COMMIT='__GIT_COMMIT__'
+GLAZYR_VERSION='0.3.5'
+GLAZYR_SHELL_SHA256='71a074930239907205246f09d6df2e2cd2c378ea6ad56c50d7622042477c0fd8'
+PW_MCP_VERSION='0.0.86'
+GLAZYR_HOME=/var/lib/mieruka/glazyr-home
+export DEBIAN_FRONTEND=noninteractive
+step() { echo "MIERUKA-BUILD-STEP $*"; }
+
+step "packages"
+systemctl stop unattended-upgrades.service apt-daily.timer apt-daily-upgrade.timer 2>/dev/null || true
+apt-get purge -y -qq unattended-upgrades >/dev/null
+apt-get update -qq
+apt-get install -y -qq ca-certificates curl xz-utils jq python3 python3-venv python3-pip nftables util-linux \
+  libnss3 libatk1.0-0t64 libatk-bridge2.0-0t64 libcups2t64 libdrm2 libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 \
+  libxrandr2 libgbm1 libasound2t64 libpango-1.0-0 libcairo2 libxshmfence1 fonts-liberation >/dev/null
+systemctl disable --now ssh.socket ssh.service 2>/dev/null || true
+
+step "node"
+NODE_TAR=$(curl -fsSL https://nodejs.org/dist/latest-v24.x/SHASUMS256.txt | awk '/linux-x64.tar.xz$/{print $2}')
+curl -fsSL -o "/tmp/${NODE_TAR}" "https://nodejs.org/dist/latest-v24.x/${NODE_TAR}"
+(cd /tmp && curl -fsSL https://nodejs.org/dist/latest-v24.x/SHASUMS256.txt | grep " ${NODE_TAR}\$" | sha256sum -c -)
+tar -xJf "/tmp/${NODE_TAR}" -C /usr/local --strip-components=1
+node -v
+
+step "runner user and layout"
+useradd --system --create-home --home-dir /home/runner --shell /usr/sbin/nologin runner
+mkdir -p /opt/mieruka/src /opt/mieruka/glazyr /opt/mieruka/ms-playwright "${GLAZYR_HOME}" /etc/mieruka
+curl -fsSL -o /tmp/mieruka.tar "${ARCHIVE_URL}"
+tar -xf /tmp/mieruka.tar -C /opt/mieruka/src
+mv /opt/mieruka/src /opt/mieruka/app
+cp -r /opt/mieruka/app/infra/box /opt/mieruka/box
+(cd /opt/mieruka/app && npm ci --omit=dev --ignore-scripts --no-audit --no-fund)
+(cd /opt/mieruka/box && npm ci --omit=dev --ignore-scripts --no-audit --no-fund)
+mkdir -p /opt/mieruka/app/harness/results
+chown -R runner:runner /opt/mieruka/app/harness/results /home/runner "${GLAZYR_HOME}" /opt/mieruka/ms-playwright
+
+step "glazyr ${GLAZYR_VERSION}"
+(cd /opt/mieruka/glazyr && npm init -y >/dev/null && npm install --ignore-scripts --save-exact --no-audit --no-fund "@glazyr/mcp@${GLAZYR_VERSION}")
+LAUNCHER=/opt/mieruka/glazyr/node_modules/@glazyr/mcp/launcher.js
+# run from the app directory so the MCP SDK resolves from its node_modules
+cp /opt/mieruka/box/glazyr-warm.mjs /opt/mieruka/app/glazyr-warm.mjs
+setpriv --reuid=runner --regid=runner --init-groups env HOME=/home/runner PATH=/usr/local/bin:/usr/bin:/bin \
+  node /opt/mieruka/app/glazyr-warm.mjs "${LAUNCHER}" "${GLAZYR_HOME}"
+rm -f /opt/mieruka/app/glazyr-warm.mjs
+pkill -u runner -f 'glazyr_mcp.py --resident' || true
+pkill -u runner -f 'headless_shell' || true
+sleep 2
+rm -f "${GLAZYR_HOME}"/resident.*
+GOT_SHA=$(sha256sum "${GLAZYR_HOME}/browser/headless_shell" | cut -d' ' -f1)
+echo "glazyr headless_shell sha256: ${GOT_SHA}"
+if [ "${GOT_SHA}" != "${GLAZYR_SHELL_SHA256}" ]; then echo "MIERUKA-BUILD-FAILED glazyr browser bundle sha256 ${GOT_SHA} != pinned ${GLAZYR_SHELL_SHA256}"; sync; systemctl poweroff; exit 1; fi
+GLAZYR_BUNDLE_VERSION=$(grep -oE "BUNDLE_VERSION = '[0-9.]+'" "${LAUNCHER}" | grep -oE "[0-9.]+")
+
+step "playwright mcp ${PW_MCP_VERSION}"
+PW_CORE=$(cd /tmp && npm view "@playwright/mcp@${PW_MCP_VERSION}" dependencies.playwright)
+PLAYWRIGHT_BROWSERS_PATH=/opt/mieruka/ms-playwright npx --yes "playwright@${PW_CORE}" install --with-deps chromium
+chown -R runner:runner /opt/mieruka/ms-playwright
+runas() { setpriv --reuid=runner --regid=runner --init-groups env HOME=/home/runner PATH=/usr/local/bin:/usr/bin:/bin PLAYWRIGHT_BROWSERS_PATH=/opt/mieruka/ms-playwright "$@"; }
+runas npx --yes "@playwright/mcp@${PW_MCP_VERSION}" --help >/dev/null
+runas npx --yes "@playwright/mcp@latest" --help >/dev/null
+# the harness spawns "npx --yes @playwright/mcp@latest"; prove it starts with no network at all
+PW_OFFLINE_VERSION=$(unshare -n setpriv --reuid=runner --regid=runner --init-groups env HOME=/home/runner PATH=/usr/local/bin:/usr/bin:/bin npm_config_offline=true npx --yes @playwright/mcp@latest --version)
+echo "playwright mcp, offline: ${PW_OFFLINE_VERSION}"
+CHROMIUM_PATH=$(find /opt/mieruka/ms-playwright -path '*chrome-linux*/chrome' -type f | head -1)
+CHROMIUM_DIR=$(basename "$(dirname "$(dirname "${CHROMIUM_PATH}")")")
+test -x "${CHROMIUM_PATH}"
+"${CHROMIUM_PATH}" --version || true
+
+step "s3 address ranges for the egress rules"
+curl -fsSL https://ip-ranges.amazonaws.com/ip-ranges.json | jq '[.prefixes[] | select(.service=="S3" and .region=="us-east-1") | .ip_prefix]' > /opt/mieruka/s3-ranges.json
+test "$(jq length /opt/mieruka/s3-ranges.json)" -gt 0
+
+step "manifest"
+AX_FORMAT=$(grep -oE "FORMAT_VERSION = '[a-z0-9]+'" /opt/mieruka/app/harness/adapters/axtree.js | grep -oE "'[a-z0-9]+'" | tr -d "'")
+jq -n --arg built "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --arg commit "${GIT_COMMIT}" --arg node "$(node -v)" --arg ubuntu "$(. /etc/os-release; echo "$VERSION")" \
+  --arg glazyr "${GLAZYR_VERSION}" --arg gsha "${GOT_SHA}" --arg gbundle "${GLAZYR_BUNDLE_VERSION}" \
+  --arg pwmcp "${PW_OFFLINE_VERSION}" --arg pwcore "${PW_CORE}" --arg chromium "${CHROMIUM_DIR}" --arg cpath "${CHROMIUM_PATH}" --arg ax "${AX_FORMAT}" \
+  '{builtAt:$built, gitCommit:$commit, chromiumPath:$cpath,
+    versions:{ node:$node, ubuntu:$ubuntu,
+      glazyr:{ package:"@glazyr/mcp", version:$glazyr, browserBundle:$gbundle, headlessShellSha256:$gsha },
+      playwrightMcp:{ package:"@playwright/mcp", version:$pwmcp, playwright:$pwcore, browser:$chromium },
+      rawCdp:{ driver:"puppeteer-core (harness)", browser:$chromium },
+      axtree:{ adapter:"harness/adapters/axtree.js", perceptionFormat:("axtree/"+$ax), browser:$chromium } } }' > /opt/mieruka/manifest.json
+cat /opt/mieruka/manifest.json
+
+step "services"
+install -m 0644 /opt/mieruka/box/mieruka-runner.service /etc/systemd/system/mieruka-runner.service
+install -m 0644 /opt/mieruka/box/mieruka-hardstop.service /etc/systemd/system/mieruka-hardstop.service
+install -m 0644 /opt/mieruka/box/mieruka-hardstop.timer /etc/systemd/system/mieruka-hardstop.timer
+systemctl daemon-reload
+systemctl enable mieruka-runner.service mieruka-hardstop.timer
+
+step "clean"
+apt-get clean
+rm -rf /tmp/* /root/.npm /root/.cache
+cloud-init clean --logs --seed
+
+echo "MIERUKA-BUILD-MANIFEST $(base64 -w0 /opt/mieruka/manifest.json)"
+echo "MIERUKA-BUILD-OK"
+sync
+systemctl poweroff

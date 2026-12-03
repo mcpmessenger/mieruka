@@ -118,7 +118,29 @@ export function extractResponseText(mcpResponse) {
  *
  * @returns {Counter}
  */
-export function createCounter() {
+/**
+ * Thrown when a run's counted tokens exceed MIERUKA_TOKEN_CAP. The action that crossed the cap is
+ * recorded first, so the trace shows it. Unset (the default, and every local and fixture run): no cap.
+ */
+export class TokenCapError extends Error {
+  constructor(cap, total) {
+    super(`token cap reached: ${total} tokens counted, cap is ${cap}`);
+    this.name = 'TokenCapError';
+    this.cap = cap;
+    this.total = total;
+  }
+}
+
+/** The cap for this process, from MIERUKA_TOKEN_CAP (a positive integer), or null. */
+export function tokenCapFromEnv(env = process.env) {
+  const raw = env.MIERUKA_TOKEN_CAP;
+  if (raw === undefined || raw === '') return null;
+  const n = Number(raw);
+  if (!Number.isInteger(n) || n <= 0) throw new Error(`MIERUKA_TOKEN_CAP must be a positive integer, got ${JSON.stringify(raw)}`);
+  return n;
+}
+
+export function createCounter({ cap = tokenCapFromEnv() } = {}) {
   /** @type {import('./adapters/types.js').ActionRecord[]} */
   const actions = [];
   let totalIn  = 0;
@@ -164,6 +186,7 @@ export function createCounter() {
       actions.push({ seq, tool, tokensIn, tokensOut, durationMs, isError: response?.isError === true, head });
       totalIn  += tokensIn;
       totalOut += tokensOut;
+      if (cap !== null && totalIn + totalOut > cap) throw new TokenCapError(cap, totalIn + totalOut);
       return { tokensIn, tokensOut, durationMs };
     },
 
@@ -183,6 +206,7 @@ export function createCounter() {
       actions.push({ seq, tool: method, tokensIn, tokensOut, durationMs });
       totalIn  += tokensIn;
       totalOut += tokensOut;
+      if (cap !== null && totalIn + totalOut > cap) throw new TokenCapError(cap, totalIn + totalOut);
       return { tokensIn, tokensOut, durationMs };
     },
 

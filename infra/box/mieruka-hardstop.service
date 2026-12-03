@@ -1,0 +1,6 @@
+[Unit]
+Description=Mieruka runner hard stop: power off whatever is still running (the instance terminates)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/systemctl poweroff --force

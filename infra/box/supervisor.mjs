@@ -1,0 +1,201 @@
+/**
+ * supervisor.mjs — the runner box's one job. Runs as root at boot (systemd), then powers the box off;
+ * the instance's shutdown behaviour is "terminate", so the box is destroyed. One run per box.
+ *
+ *   1. read the box config (written by cloud-init from the launch template's user-data; no secrets)
+ *   2. receive ONE job from the queue (none within ~60 s: power off)
+ *   3. resolve the job's allowed hosts, refuse non-public answers, install the egress ruleset
+ *   4. run the job as the unprivileged `runner` user, under the job's wall-clock cap
+ *   5. upload the record (receipt, results, versions, egress, box) and the log; delete the message
+ *
+ * Job kinds in this version:
+ *   smoke    egress self-test (allowed host reachable; anything else, DNS and metadata refused)
+ *   edition  one fresh-edition run: { scenarioId, engine: "legacy" (glazyr+playwright+cdp) | "axtree" }
+ * Visitor tasks are added with the job intake.
+ */
+import { spawn, execFileSync } from 'child_process';
+import fs from 'fs';
+import path from 'path';
+import { SQSClient, ReceiveMessageCommand, DeleteMessageCommand } from '@aws-sdk/client-sqs';
+import { S3Client, PutObjectCommand } from '@aws-sdk/client-s3';
+import { egressRuleset, hostsLines } from './egress.js';
+
+const APP = '/opt/mieruka/app';
+const CONFIG_FILE = '/etc/mieruka/box.json';
+const MANIFEST = JSON.parse(fs.readFileSync('/opt/mieruka/manifest.json', 'utf8'));
+const S3_RANGES = JSON.parse(fs.readFileSync('/opt/mieruka/s3-ranges.json', 'utf8'));
+export const DISCLOSURE = 'Hosted runs load first-party resources only; cross-host subresources are blocked by egress policy.';
+const EDITION_HOSTS = { s1: ['httpbin.org'], s2: ['en.wikipedia.org'], s3: ['httpbin.org'], s4: ['en.wikipedia.org'] };
+const CAPS = {
+  smoke:   { wallClockMs: 3 * 60_000 },
+  edition: { wallClockMs: 15 * 60_000, tokens: 5_000_000 },   // operator ceiling (raw CDP S2 alone is ~3.6M)
+};
+
+const logLines = [];
+const log = (...a) => { const l = `[${new Date().toISOString()}] ${a.join(' ')}`; logLines.push(l); console.log(l); };
+const sh = (cmd, args, opts = {}) => execFileSync(cmd, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], ...opts }).trim();
+
+async function imds(p) {
+  const token = await (await fetch('http://169.254.169.254/latest/api/token', { method: 'PUT', headers: { 'X-aws-ec2-metadata-token-ttl-seconds': '300' } })).text();
+  return (await fetch(`http://169.254.169.254/latest/${p}`, { headers: { 'X-aws-ec2-metadata-token': token } })).text();
+}
+
+function runnerIds() {
+  const uid = Number(sh('id', ['-u', 'runner'])), gid = Number(sh('id', ['-g', 'runner']));
+  if (!(uid > 0 && gid > 0)) throw new Error('runner user missing');
+  return { uid, gid };
+}
+
+const PUBLIC = ip => {
+  // the box re-checks what the names resolve to now; same rules as the intake (harness/hosted/targets.js)
+  return import(`${APP}/harness/hosted/targets.js`).then(m => m.refusedAddressReason(ip));
+};
+
+async function resolveAllowed(hosts) {
+  const { lookup } = await import('dns/promises');
+  const out = [];
+  for (const host of hosts) {
+    const addrs = (await lookup(host, { all: true, family: 4 })).map(a => a.address);
+    for (const ip of addrs) { const why = await PUBLIC(ip); if (why) throw Object.assign(new Error(`${host} resolves to ${why}`), { refused: true }); }
+    out.push({ host, addresses: addrs });
+  }
+  return out;
+}
+
+function installEgress(allow, cfg) {
+  const { uid } = runnerIds();
+  const rules = egressRuleset({ runnerUid: uid, allow, vpcCidr: cfg.vpcCidr, s3Cidrs: S3_RANGES });
+  fs.writeFileSync('/run/mieruka-egress.nft', rules);
+  sh('nft', ['-f', '/run/mieruka-egress.nft']);
+  const hosts = fs.readFileSync('/etc/hosts', 'utf8').split('\n').filter(l => !l.includes('# mieruka')).join('\n');
+  fs.writeFileSync('/etc/hosts', `${hosts.trimEnd()}\n${hostsLines(allow).trimEnd().split('\n').map(l => `${l} # mieruka`).join('\n')}\n`);
+  log('egress installed for uid', uid, 'allowed:', allow.map(a => `${a.host}=${a.addresses.join('|')}`).join(' '));
+  return { policy: 'runner user: TCP 80/443 to the allowed hosts only; no DNS; AWS services via VPC endpoints', allowedHosts: allow.map(a => a.host), allowedAddresses: allow };
+}
+
+/** Run a command as the runner user under a wall-clock cap. Resolves { code, stdout, stderr, killedBy }. */
+function runAsRunner(args, { timeoutMs, env = {} }) {
+  const { uid, gid } = runnerIds();
+  return new Promise(resolve => {
+    const child = spawn(args[0], args.slice(1), {
+      cwd: APP, uid, gid,
+      env: {
+        PATH: '/usr/local/bin:/usr/bin:/bin', HOME: '/home/runner', LANG: 'C.UTF-8',
+        MIERUKA_GLAZYR_MODE: 'native', MIERUKA_GLAZYR_INSTALL: '/opt/mieruka/glazyr', MIERUKA_GLAZYR_HOME: '/var/lib/mieruka/glazyr-home',
+        PLAYWRIGHT_BROWSERS_PATH: '/opt/mieruka/ms-playwright', CDP_CHROME_PATH: MANIFEST.chromiumPath,
+        npm_config_offline: 'true', npm_config_update_notifier: 'false', NO_UPDATE_NOTIFIER: '1',
+        ...env,
+      },
+      stdio: ['ignore', 'pipe', 'pipe'],
+      detached: true,          // own process group, so a cap kills the whole tree (browsers, MCP servers)
+    });
+    let stdout = '', stderr = '', killedBy = null;
+    child.stdout.on('data', d => { stdout += d; process.stdout.write(d); });
+    child.stderr.on('data', d => { stderr += d; process.stderr.write(d); });
+    const timer = setTimeout(() => { killedBy = `wall-clock cap (${Math.round(timeoutMs / 60000)} min)`; try { process.kill(-child.pid, 'SIGKILL'); } catch { child.kill('SIGKILL'); } }, timeoutMs);
+    child.on('close', code => { clearTimeout(timer); resolve({ code, stdout, stderr, killedBy }); });
+  });
+}
+
+// ── job kinds ────────────────────────────────────────────────────────────────
+
+async function jobSmoke(job, cfg) {
+  const allow = await resolveAllowed([job.allowedHost ?? 'example.com']);
+  const egress = installEgress(allow, cfg);
+  const probe = async (label, args) => {
+    const r = await runAsRunner(args, { timeoutMs: 20_000 });
+    return { label, exit: r.code, out: (r.stdout || r.stderr).trim().slice(0, 120) };
+  };
+  const curl = url => ['curl', '-s', '-m', '8', '-o', '/dev/null', '-w', '%{http_code}', url];
+  const checks = [
+    await probe(`allowed host https://${allow[0].host}/`, curl(`https://${allow[0].host}/`)),
+    await probe('other public host https://www.google.com/', curl('https://www.google.com/')),
+    await probe('metadata http://169.254.169.254/', curl('http://169.254.169.254/latest/meta-data/')),
+    await probe('DNS lookup of github.com', ['getent', 'hosts', 'github.com']),
+    await probe('VPC resolver 10.42.0.2:53', ['bash', '-c', 'exec 3<>/dev/tcp/10.42.0.2/53 && echo open']),
+  ];
+  const expect = [c => c.out === '200', c => c.out !== '200', c => c.out !== '200', c => c.exit !== 0, c => c.exit !== 0];
+  const results = checks.map((c, i) => ({ ...c, asExpected: expect[i](c) }));
+  return { status: results.every(r => r.asExpected) ? 'done' : 'failed', egress, smoke: results };
+}
+
+async function jobEdition(job, cfg) {
+  const scenarioId = job.scenarioId;
+  if (!EDITION_HOSTS[scenarioId]) throw new Error(`unknown scenario ${scenarioId}`);
+  if (job.engine === 'axtree' && !['s1', 's4'].includes(scenarioId)) throw new Error('the AX baseline covers S1 and S4 only');
+  const allow = await resolveAllowed(EDITION_HOSTS[scenarioId]);
+  const egress = installEgress(allow, cfg);
+  const cap = CAPS.edition;
+  const tokenEnv = { MIERUKA_TOKEN_CAP: String(cap.tokens) };
+  let receipt, results, runId, stderr = '', killedBy = null;
+  if (job.engine === 'axtree') {
+    const out = `/tmp/mieruka-${job.jobId}.json`;
+    fs.writeFileSync(out, ''); fs.chownSync(out, runnerIds().uid, runnerIds().gid);
+    const r = await runAsRunner(['node', 'harness/registry-run.js', '--stack', 'axtree', '--scenario', scenarioId, '--receipt', job.jobId, '--out', out, '--timeout-ms', String(cap.wallClockMs - 30_000)], { timeoutMs: cap.wallClockMs, env: tokenEnv });
+    stderr = r.stderr; killedBy = r.killedBy;
+    const doc = JSON.parse(fs.readFileSync(out, 'utf8') || '{}');
+    receipt = doc.receipt ?? null; results = doc.results ?? []; runId = doc.runId ?? job.jobId;
+    if (!receipt && !killedBy) throw new Error(doc.error ?? 'the AX run produced no receipt');
+  } else {
+    const r = await runAsRunner(['node', 'harness/index.js', '--scenario', scenarioId], { timeoutMs: cap.wallClockMs, env: tokenEnv });
+    stderr = r.stderr; killedBy = r.killedBy;
+    runId = (r.stdout.match(/RUN_ID=(\S+)/) || [])[1];
+    if (runId && !killedBy) {
+      const { loadResults, computeReceipt, loadConfig } = await import(`${APP}/harness/reporter.js`);
+      results = loadResults(runId);
+      receipt = computeReceipt(results, loadConfig());
+    }
+  }
+  if (!killedBy && /TokenCapError|token cap reached/.test(stderr)) killedBy = `token cap (${cap.tokens.toLocaleString('en-US')} tokens)`;
+  const status = killedBy ? 'stopped' : receipt ? 'done' : 'failed';
+  return { status, stoppedBy: killedBy, runId, receipt, results: (results ?? []).map(({ _scenarioContext, ...r }) => r), egress, stderrTail: stderr.slice(-2000) };
+}
+
+// ── main ─────────────────────────────────────────────────────────────────────
+
+async function main() {
+  const cfg = JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8'));
+  const box = { instanceId: await imds('meta-data/instance-id'), instanceType: await imds('meta-data/instance-type'), az: await imds('meta-data/placement/availability-zone'), imageId: await imds('meta-data/ami-id') };
+  log('box', JSON.stringify(box), 'image built', MANIFEST.builtAt, 'commit', MANIFEST.gitCommit);
+  const sqs = new SQSClient({ region: cfg.region });
+  const s3 = new S3Client({ region: cfg.region });
+  const put = (Key, body, ContentType = 'application/json') => s3.send(new PutObjectCommand({ Bucket: cfg.bucket, Key, Body: body, ContentType }));
+
+  let msg = null;
+  for (let i = 0; i < 3 && !msg; i++) {
+    const r = await sqs.send(new ReceiveMessageCommand({ QueueUrl: cfg.queueUrl, MaxNumberOfMessages: 1, WaitTimeSeconds: 20, VisibilityTimeout: 1200 }));
+    msg = r.Messages?.[0] ?? null;
+  }
+  if (!msg) { log('no job in the queue; powering off'); return; }
+  const job = JSON.parse(msg.Body);
+  if (!/^[A-Za-z0-9-]{8,64}$/.test(job.jobId ?? '')) { log('malformed job id; dropping message'); await sqs.send(new DeleteMessageCommand({ QueueUrl: cfg.queueUrl, ReceiptHandle: msg.ReceiptHandle })); return; }
+  const startedAt = new Date().toISOString();
+  log('job', job.jobId, 'kind', job.kind, job.scenarioId ?? '', job.engine ?? '');
+  await put(`jobs/${job.jobId}.json`, JSON.stringify({ jobId: job.jobId, kind: job.kind, status: 'running', startedAt, box }));
+
+  let outcome;
+  const cap = CAPS[job.kind];
+  try {
+    if (!cap) throw new Error(`unknown job kind ${job.kind}`);
+    outcome = job.kind === 'smoke' ? await jobSmoke(job, cfg) : await jobEdition(job, cfg);
+  } catch (e) {
+    outcome = { status: e.refused ? 'invalid' : 'failed', error: e.message };
+    log('job error:', e.message);
+  }
+  const record = {
+    recordVersion: 1, jobId: job.jobId, kind: job.kind, edition: job.edition ?? null, scenarioId: job.scenarioId ?? null, engine: job.engine ?? null,
+    hosted: true, disclosure: DISCLOSURE, versions: MANIFEST.versions, image: { builtAt: MANIFEST.builtAt, gitCommit: MANIFEST.gitCommit, imageId: box.imageId },
+    caps: cap ?? null, box, startedAt, finishedAt: new Date().toISOString(), ...outcome,
+  };
+  const receiptKey = outcome.runId && outcome.receipt ? outcome.runId : job.jobId;
+  await put(`receipts/${receiptKey}.json`, JSON.stringify(record, null, 2));
+  await put(`jobs/${job.jobId}.json`, JSON.stringify({ jobId: job.jobId, kind: job.kind, status: outcome.status, receiptId: receiptKey, startedAt, finishedAt: record.finishedAt, box, error: outcome.error ?? null, stoppedBy: outcome.stoppedBy ?? null }));
+  await sqs.send(new DeleteMessageCommand({ QueueUrl: cfg.queueUrl, ReceiptHandle: msg.ReceiptHandle }));
+  log('done:', outcome.status, 'receipt', receiptKey);
+  await put(`logs/${job.jobId}/supervisor.log`, logLines.join('\n') + '\n', 'text/plain');
+}
+
+main().catch(e => { log('supervisor crashed:', e.stack || e.message); }).finally(() => {
+  // systemd's SuccessAction/FailureAction power the box off; shutdown behaviour "terminate" destroys it.
+  setTimeout(() => process.exit(0), 500);
+});
