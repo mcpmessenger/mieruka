@@ -49,10 +49,10 @@ chown -R runner:runner /opt/mieruka/app/harness/results /home/runner "${GLAZYR_H
 
 step "glazyr ${GLAZYR_VERSION}"
 (cd /opt/mieruka/glazyr && npm init -y >/dev/null && timeout 900 npm install --ignore-scripts --save-exact --no-audit --no-fund "@glazyr/mcp@${GLAZYR_VERSION}")
-# The launcher would download its browser bundle on first run with no timeout or retry (a build stalled
-# there for 35 minutes). Fetch it here instead, extract it exactly as the launcher does, and check the
-# pinned SHA-256 of the browser binary before anything uses it. The launcher then finds the browser in
-# place and skips its own download.
+# The launcher downloads its browser bundle on first run with no timeout or retry. Fetch it here instead,
+# with retries and stall detection, extract it exactly as the launcher does, record the archive's SHA-256
+# and check the pinned SHA-256 of the browser binary before anything uses it. The launcher then finds the
+# browser in place and skips its own download.
 GLAZYR_BUNDLE_VERSION=$(grep -oE "BUNDLE_VERSION = '[0-9.]+'" /opt/mieruka/glazyr/node_modules/@glazyr/mcp/launcher.js | grep -oE "[0-9.]+")
 GLAZYR_BUNDLE_URL_USED="https://github.com/mcpmessenger/glazyr-mcp/releases/download/v${GLAZYR_BUNDLE_VERSION}/glazyr-browser-linux-x64.tar.xz"
 grep -q 'releases/download/v${BUNDLE_VERSION}/glazyr-browser-linux-x64.tar.xz' /opt/mieruka/glazyr/node_modules/@glazyr/mcp/launcher.js
@@ -84,9 +84,10 @@ step "playwright mcp ${PW_MCP_VERSION}"
 PW_CORE=$(cd /tmp && npm view "@playwright/mcp@${PW_MCP_VERSION}" dependencies.playwright)
 PLAYWRIGHT_BROWSERS_PATH=/opt/mieruka/ms-playwright timeout 1200 npx --yes "playwright@${PW_CORE}" install --with-deps chromium
 chown -R runner:runner /opt/mieruka/ms-playwright
-runas() { setpriv --reuid=runner --regid=runner --init-groups env HOME=/home/runner PATH=/usr/local/bin:/usr/bin:/bin PLAYWRIGHT_BROWSERS_PATH=/opt/mieruka/ms-playwright "$@"; }
-timeout 600 runas npx --yes "@playwright/mcp@${PW_MCP_VERSION}" --help >/dev/null
-timeout 600 runas npx --yes "@playwright/mcp@latest" --help >/dev/null
+# runas is a shell function, so the time limit is applied inside it (timeout cannot run a function)
+runas() { timeout 600 setpriv --reuid=runner --regid=runner --init-groups env HOME=/home/runner PATH=/usr/local/bin:/usr/bin:/bin PLAYWRIGHT_BROWSERS_PATH=/opt/mieruka/ms-playwright "$@"; }
+runas npx --yes "@playwright/mcp@${PW_MCP_VERSION}" --help >/dev/null
+runas npx --yes "@playwright/mcp@latest" --help >/dev/null
 # the harness spawns "npx --yes @playwright/mcp@latest"; prove it starts with no network at all
 PW_OFFLINE_VERSION=$(timeout 120 unshare -n setpriv --reuid=runner --regid=runner --init-groups env HOME=/home/runner PATH=/usr/local/bin:/usr/bin:/bin npm_config_offline=true npx --yes @playwright/mcp@latest --version)
 echo "playwright mcp, offline: ${PW_OFFLINE_VERSION}"

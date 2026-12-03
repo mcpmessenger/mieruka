@@ -17,7 +17,10 @@ import { fillBuildScript, consoleText, buildStatus } from './build-script.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const REGION = 'us-east-1';
-const aws = (...a) => execFileSync('aws', [...a, '--region', REGION, '--output', 'json'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 64 << 20 });
+// UTF-8 output: on Windows the AWS CLI otherwise fails to print console output that holds characters outside
+// the code page ("'charmap' codec can't encode"), which hid a successful build from this script once.
+const AWS_ENV = { ...process.env, PYTHONIOENCODING: 'utf-8', PYTHONUTF8: '1' };
+const aws = (...a) => execFileSync('aws', [...a, '--region', REGION, '--output', 'json'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 64 << 20, env: AWS_ENV });
 const awsJson = (...a) => JSON.parse(aws(...a) || 'null');
 const git = (...a) => execFileSync('git', a, { cwd: ROOT, encoding: 'utf8' }).trim();
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -35,7 +38,7 @@ const tar = path.join(process.env.TEMP ?? '/tmp', `mieruka-${commit.slice(0, 12)
 execFileSync('git', ['archive', '--format=tar', '-o', tar, commit], { cwd: ROOT });
 const key = `artifacts/images/${commit}.tar`;
 aws('s3', 'cp', tar, `s3://${out.RunBucketName}/${key}`, '--only-show-errors');
-const url = execFileSync('aws', ['s3', 'presign', `s3://${out.RunBucketName}/${key}`, '--expires-in', '3600', '--region', REGION], { encoding: 'utf8' }).trim();
+const url = execFileSync('aws', ['s3', 'presign', `s3://${out.RunBucketName}/${key}`, '--expires-in', '3600', '--region', REGION], { encoding: 'utf8', env: AWS_ENV }).trim();
 log('source', commit, `-> s3://${out.RunBucketName}/${key}`);
 
 // 2. builder
@@ -58,14 +61,24 @@ const terminate = () => { try { aws('ec2', 'terminate-instances', '--instance-id
 const saveConsole = (name, text) => { const f = path.join(ROOT, 'infra', 'images', name); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, text); return f; };
 
 // 3. follow the console
-let console_ = '', seenSteps = new Set(), result = null;
+let console_ = '', seenSteps = new Set(), result = null, consoleErrors = 0;
 const deadline = Date.now() + 40 * 60_000;
 while (Date.now() < deadline) {
   await sleep(30_000);
-  try { console_ = consoleText(awsJson('ec2', 'get-console-output', '--instance-id', builder, '--latest').Output) || console_; } catch { /* not yet */ }
+  try { console_ = consoleText(awsJson('ec2', 'get-console-output', '--instance-id', builder, '--latest').Output) || console_; consoleErrors = 0; }
+  catch (e) { consoleErrors++; log('console read failed:', String(e.stderr || e.message).trim().slice(0, 200)); }
   const st = buildStatus(console_);
   for (const step of st.steps) if (!seenSteps.has(step)) { seenSteps.add(step); log('step:', step); }
   if (st.result) { result = st.result; break; }
+}
+if (result === null) {
+  // never discard a builder that finished on its own: if it powered off but its console was not read, keep it
+  const state = awsJson('ec2', 'describe-instances', '--instance-ids', builder).Reservations[0].Instances[0].State.Name;
+  if (state === 'stopped') {
+    saveConsole(`build-${commit.slice(0, 12)}-unread.console.txt`, console_);
+    log(`BUILDER ${builder} POWERED OFF BUT ITS FINAL CONSOLE WAS NOT READ (${consoleErrors} failed reads). It is left stopped, not terminated; read its console and image it or terminate it by hand.`);
+    process.exit(2);
+  }
 }
 if (result !== 'ok') {
   const f = saveConsole(`build-${commit.slice(0, 12)}-${result ?? 'timeout'}.console.txt`, console_);
