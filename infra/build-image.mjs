@@ -115,7 +115,13 @@ const tagImage = kind => `ResourceType=${kind},Tags=[{Key=Project,Value=mieruka}
 const ami = awsJson('ec2', 'create-image', '--instance-id', builder, '--name', name, '--description', `Mieruka runner box, harness ${imageCommit.slice(0, 12)}${manifest ? `, Glazyr ${manifest.versions.glazyr.version}, Playwright MCP ${manifest.versions.playwrightMcp.version}` : ''}`,
   '--tag-specifications', tagImage('image'), tagImage('snapshot')).ImageId;
 log('image', ami, name);
-aws('ec2', 'wait', 'image-available', '--image-ids', ami);
+// poll for up to 30 minutes (the CLI waiter gives up after 10, which an image once exceeded)
+for (let i = 0; ; i++) {
+  const st = awsJson('ec2', 'describe-images', '--image-ids', ami).Images?.[0]?.State;
+  if (st === 'available') break;
+  if (st === 'failed' || i >= 120) throw new Error(`image ${ami} is ${st} after ${i * 15} s; the builder ${builder} is left stopped`);
+  await sleep(15_000);
+}
 log('image available');
 terminate();
 const rec = { imageId: ami, name, region: REGION, gitCommit: imageCommit, builder, baseAmi, builtAt: manifest?.builtAt ?? null, manifest, manifestSource: manifest ? 'build console' : 'not read from the console; reported by the first box run' };
