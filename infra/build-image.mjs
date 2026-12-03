@@ -13,6 +13,7 @@ import { execFileSync } from 'child_process';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { fillBuildScript, consoleText, buildStatus } from './build-script.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const REGION = 'us-east-1';
@@ -38,7 +39,7 @@ const url = execFileSync('aws', ['s3', 'presign', `s3://${out.RunBucketName}/${k
 log('source', commit, `-> s3://${out.RunBucketName}/${key}`);
 
 // 2. builder
-const userData = fs.readFileSync(path.join(ROOT, 'infra', 'box', 'build.sh'), 'utf8').replace('__ARCHIVE_URL__', url).replace('__GIT_COMMIT__', commit);
+const userData = fillBuildScript(fs.readFileSync(path.join(ROOT, 'infra', 'box', 'build.sh'), 'utf8'), { archiveUrl: url, gitCommit: commit });
 const udFile = path.join(process.env.TEMP ?? '/tmp', 'mieruka-build-userdata.sh');
 fs.writeFileSync(udFile, userData);
 const baseAmi = awsJson('ssm', 'get-parameter', '--name', '/aws/service/canonical/ubuntu/server/24.04/stable/current/amd64/hvm/ebs-gp3/ami-id').Parameter.Value;
@@ -61,11 +62,10 @@ let console_ = '', seenSteps = new Set(), result = null;
 const deadline = Date.now() + 40 * 60_000;
 while (Date.now() < deadline) {
   await sleep(30_000);
-  try { console_ = Buffer.from(awsJson('ec2', 'get-console-output', '--instance-id', builder, '--latest').Output ?? '', 'base64').toString('utf8') || console_; } catch { /* not yet */ }
-  if (!console_) { try { console_ = awsJson('ec2', 'get-console-output', '--instance-id', builder, '--latest').Output ?? ''; } catch { /* not yet */ } }
-  for (const m of console_.matchAll(/MIERUKA-BUILD-STEP ([^\r\n]+)/g)) if (!seenSteps.has(m[1])) { seenSteps.add(m[1]); log('step:', m[1]); }
-  if (/MIERUKA-BUILD-FAILED/.test(console_)) { result = 'failed'; break; }
-  if (/MIERUKA-BUILD-OK/.test(console_)) { result = 'ok'; break; }
+  try { console_ = consoleText(awsJson('ec2', 'get-console-output', '--instance-id', builder, '--latest').Output) || console_; } catch { /* not yet */ }
+  const st = buildStatus(console_);
+  for (const step of st.steps) if (!seenSteps.has(step)) { seenSteps.add(step); log('step:', step); }
+  if (st.result) { result = st.result; break; }
 }
 if (result !== 'ok') {
   const f = saveConsole(`build-${commit.slice(0, 12)}-${result ?? 'timeout'}.console.txt`, console_);
