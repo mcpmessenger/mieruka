@@ -44,6 +44,15 @@ test('an edition file builds a dated page with exact versions and the disclosure
   expect(sha(path.join(state, 'runs.json'))).toBe(before);
 });
 
+test('wherever a cap is shown, the page says it is checked after each tool call', async () => {
+  const { CAP_NOTE, renderHostedReceipt, renderRunPage, renderEditionPage } = await import('../app/public/render-hosted.js');
+  expect(CAP_NOTE).toBe('The token cap is checked after each tool call, so a run can finish up to one read past it.');
+  const rec = { kind: 'task', status: 'stopped', stoppedBy: 'token cap (200,000 tokens)', caps: { tokens: 200_000, wallClockMs: 600_000, maxTurns: 40 }, receipt: { stacks: [{ stack: 'playwright', tokensTotal: 249968, latencyMs: 1, success: false }] }, results: [] };
+  const receipt = renderHostedReceipt(rec, 'abc');
+  expect(receipt).toMatch(/Caps:<\/strong> 200,000 tokens, 10 min, 40 model calls/);
+  for (const html of [receipt, renderRunPage(), renderEditionPage(edition)]) expect(html).toContain(CAP_NOTE);
+});
+
 test('the committed state builds with or without editions, and the fixture hash holds', () => {
   expect(sha(path.join(STATE, 'runs.json')).toUpperCase()).toBe('FE4E4766BC58C77EF566C63CF8DFD40BBEE26487948C2EBA4C294D7348455582');
 });

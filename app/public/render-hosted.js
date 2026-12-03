@@ -7,6 +7,7 @@ import { layout, esc, fmt } from './render.js';
 import { stackLabel } from './data.js';
 
 const HOSTED_NOTE = 'Hosted runs load first-party resources only; cross-host subresources are blocked by egress policy.';
+export const CAP_NOTE = 'The token cap is checked after each tool call, so a run can finish up to one read past it.';
 const STATUS = { done: 'completed', stopped: 'stopped by a cap', invalid: 'refused before launch', failed: 'failed', running: 'running', queued: 'queued' };
 
 function versionsTable(v) {
@@ -60,6 +61,7 @@ export function renderHostedReceipt(rec, id) {
       <span><strong>Kind:</strong> ${esc(rec.kind)}${rec.edition ? ` (edition ${esc(rec.edition)})` : ''}</span>
       <span><strong>Stack:</strong> ${esc(stackLabel(s?.stack ?? rec.stack ?? ''))}</span>
       <span><strong>Status:</strong> ${statusLine}</span>
+      ${rec.caps?.tokens ? `<span><strong>Caps:</strong> ${fmt(rec.caps.tokens)} tokens${rec.caps.wallClockMs ? `, ${fmt(Math.round(rec.caps.wallClockMs / 60000))} min` : ''}${rec.caps.maxTurns ? `, ${fmt(rec.caps.maxTurns)} model calls` : ''} <span class="cell-sub">${esc(CAP_NOTE)}</span></span>` : ''}
       <span><strong>Verdict:</strong> ${verdict}</span>
     </div>
     ${s ? `<div class="table-wrap"><table class="receipt-table"><thead><tr><th>Stack</th><th class="num">Served tokens</th><th class="num">Latency</th><th>Result</th></tr></thead><tbody><tr>
@@ -91,7 +93,7 @@ export function renderEditionPage(ed) {
   const body = `
     <p class="muted"><a href="/hosted">&larr; Hosted runs</a></p>
     <h1>Hosted edition ${esc(ed.date)}</h1>
-    <p class="subtitle">Edition <code>${esc(ed.editionId)}</code>, run ${esc(ed.date)} on disposable runner boxes (image <code>${esc(ed.image?.imageId ?? '')}</code>, harness commit <code>${esc(String(ed.image?.gitCommit ?? '').slice(0, 7))}</code>). Operator launches, scripted scenarios, ceiling ${fmt(ed.caps?.tokens)} tokens per run.</p>
+    <p class="subtitle">Edition <code>${esc(ed.editionId)}</code>, run ${esc(ed.date)} on disposable runner boxes (image <code>${esc(ed.image?.imageId ?? '')}</code>, harness commit <code>${esc(String(ed.image?.gitCommit ?? '').slice(0, 7))}</code>). Operator launches, scripted scenarios, ceiling ${fmt(ed.caps?.tokens)} tokens per run. ${esc(CAP_NOTE)}</p>
     <p class="note">${esc(ed.disclosure ?? HOSTED_NOTE)} This edition is a separate dataset from the committed results (local runs, Glazyr 0.3.3) and is not compared with them.</p>
     <div class="table-wrap"><table class="receipt-table"><thead><tr><th>Scenario</th><th>Stack</th><th>Engine</th><th class="num">Served tokens</th><th class="num">Latency</th><th>Result</th><th>Receipt</th></tr></thead><tbody>${rows}</tbody></table></div>
     ${versionsTable(ed.versions)}
@@ -113,7 +115,7 @@ export function renderRunPage() {
   return layout('Run a task', `
     <h1>Run a task</h1>
     <p class="subtitle">Give a start page, a goal and the end-state the finished page must show. An agent drives each chosen stack toward the goal with your model key; an independent check of the final page decides the verdict. Each stack is one run on its own disposable box, with its own receipt.</p>
-    <p class="note">${esc(HOSTED_NOTE)} Your key is encrypted for the run, used only in the runner's memory, and never stored, logged or shown. Caps per run: 200,000 tokens, 10 minutes. Five runs per visitor per day.</p>
+    <p class="note">${esc(HOSTED_NOTE)} Your key is encrypted for the run, used only in the runner's memory, and never stored, logged or shown. Caps per run: 200,000 tokens, 10 minutes. ${esc(CAP_NOTE)} Five runs per visitor per day.</p>
     <form id="task" class="stack-form" autocomplete="off">
       <div class="field"><label for="url">Start URL</label><input id="url" type="text" required placeholder="https://httpbin.org/forms/post"></div>
       <div class="field"><label for="goal">Goal</label><textarea id="goal" rows="2" required></textarea></div>
