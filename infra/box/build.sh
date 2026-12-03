@@ -125,7 +125,8 @@ apt-get clean
 rm -rf /tmp/* /root/.npm /root/.cache
 cloud-init clean --logs --seed
 
-echo "MIERUKA-BUILD-MANIFEST $(base64 -w0 /opt/mieruka/manifest.json)"
+# the serial console cuts long lines at about 1 KB: print the manifest in numbered chunks
+base64 -w 400 /opt/mieruka/manifest.json | nl -w1 -s" " | while read -r n chunk; do echo "MIERUKA-BUILD-MANIFEST-PART ${n} ${chunk}"; done
 echo "MIERUKA-BUILD-OK"
 sync
 systemctl poweroff

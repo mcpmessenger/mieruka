@@ -13,7 +13,7 @@ import { execFileSync } from 'child_process';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { fillBuildScript, consoleText, buildStatus } from './build-script.js';
+import { fillBuildScript, consoleText, buildStatus, manifestFromConsole } from './build-script.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const REGION = 'us-east-1';
@@ -28,12 +28,28 @@ const log = (...a) => console.log(`[${new Date().toISOString()}]`, ...a);
 const TAGS = kind => `ResourceType=${kind},Tags=[{Key=Project,Value=mieruka},{Key=Role,Value=image-builder},{Key=Name,Value=mieruka-image-builder}]`;
 
 // tracked changes only: the image is built from the archive of HEAD, which never contains untracked files
-const dirty = git('status', '--porcelain', '--untracked-files=no', '--', 'harness', 'app', 'infra', 'package.json', 'package-lock.json');
+const finishIdx = process.argv.indexOf('--finish');
+const FINISH = finishIdx !== -1 ? process.argv[finishIdx + 1] : null;
+const dirty = FINISH ? '' : git('status', '--porcelain', '--untracked-files=no', '--', 'harness', 'app', 'infra', 'package.json', 'package-lock.json');
 if (dirty) throw new Error(`commit first: the image bakes HEAD, and these paths have changes:\n${dirty}`);
-const commit = git('rev-parse', 'HEAD');
+const commit = FINISH ? null : git('rev-parse', 'HEAD');
 const out = Object.fromEntries(awsJson('cloudformation', 'describe-stacks', '--stack-name', 'mieruka-foundation').Stacks[0].Outputs.map(o => [o.OutputKey, o.OutputValue]));
 
+let builder, baseAmi, console_ = '', result = null;
+if (FINISH) {
+  // resume: a builder that already powered itself off after MIERUKA-BUILD-OK
+  builder = FINISH;
+  const inst = awsJson('ec2', 'describe-instances', '--instance-ids', builder).Reservations[0].Instances[0];
+  if (inst.State.Name !== 'stopped') throw new Error(`--finish needs a stopped builder; ${builder} is ${inst.State.Name}`);
+  if (!(inst.Tags ?? []).some(t => t.Key === 'Role' && t.Value === 'image-builder')) throw new Error(`${builder} is not tagged Role=image-builder`);
+  baseAmi = inst.ImageId;
+  console_ = consoleText(awsJson('ec2', 'get-console-output', '--instance-id', builder, '--latest').Output);
+  if (buildStatus(console_).result !== 'ok') throw new Error(`${builder}'s console has no MIERUKA-BUILD-OK; not imaging it`);
+  result = 'ok';
+  log('finishing builder', builder, '(console shows MIERUKA-BUILD-OK)');
+}
 // 1. source archive
+if (!FINISH) {
 const tar = path.join(process.env.TEMP ?? '/tmp', `mieruka-${commit.slice(0, 12)}.tar`);
 execFileSync('git', ['archive', '--format=tar', '-o', tar, commit], { cwd: ROOT });
 const key = `artifacts/images/${commit}.tar`;
@@ -45,7 +61,7 @@ log('source', commit, `-> s3://${out.RunBucketName}/${key}`);
 const userData = fillBuildScript(fs.readFileSync(path.join(ROOT, 'infra', 'box', 'build.sh'), 'utf8'), { archiveUrl: url, gitCommit: commit });
 const udFile = path.join(process.env.TEMP ?? '/tmp', 'mieruka-build-userdata.sh');
 fs.writeFileSync(udFile, userData);
-const baseAmi = awsJson('ssm', 'get-parameter', '--name', '/aws/service/canonical/ubuntu/server/24.04/stable/current/amd64/hvm/ebs-gp3/ami-id').Parameter.Value;
+baseAmi = awsJson('ssm', 'get-parameter', '--name', '/aws/service/canonical/ubuntu/server/24.04/stable/current/amd64/hvm/ebs-gp3/ami-id').Parameter.Value;
 const run = awsJson('ec2', 'run-instances', '--image-id', baseAmi, '--instance-type', 't3.large', '--count', '1',
   '--subnet-id', out.PublicSubnetId, '--security-group-ids', out.RunnerSecurityGroupId,
   '--instance-initiated-shutdown-behavior', 'stop',
@@ -54,16 +70,17 @@ const run = awsJson('ec2', 'run-instances', '--image-id', baseAmi, '--instance-t
   '--tag-specifications', TAGS('instance'), TAGS('volume'),
   '--user-data', `file://${udFile}`);
 fs.unlinkSync(udFile);
-const builder = run.Instances[0].InstanceId;
+builder = run.Instances[0].InstanceId;
 log('builder', builder, 'from', baseAmi);
+}
 
 const terminate = () => { try { aws('ec2', 'terminate-instances', '--instance-ids', builder); log('builder terminated'); } catch (e) { log('TERMINATE FAILED', e.message); } };
 const saveConsole = (name, text) => { const f = path.join(ROOT, 'infra', 'images', name); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, text); return f; };
 
 // 3. follow the console
-let console_ = '', seenSteps = new Set(), result = null, consoleErrors = 0;
+let seenSteps = new Set(), consoleErrors = 0;
 const deadline = Date.now() + 40 * 60_000;
-while (Date.now() < deadline) {
+while (!FINISH && Date.now() < deadline) {
   await sleep(30_000);
   try { console_ = consoleText(awsJson('ec2', 'get-console-output', '--instance-id', builder, '--latest').Output) || console_; consoleErrors = 0; }
   catch (e) { consoleErrors++; log('console read failed:', String(e.stderr || e.message).trim().slice(0, 200)); }
@@ -87,22 +104,23 @@ if (result !== 'ok') {
   terminate();
   process.exit(1);
 }
-const manifest = JSON.parse(Buffer.from(console_.match(/MIERUKA-BUILD-MANIFEST ([A-Za-z0-9+/=]+)/)[1], 'base64').toString('utf8'));
-log('build ok; waiting for the builder to stop');
+const manifest = manifestFromConsole(console_);   // null when not readable from the console: the image still carries /opt/mieruka/manifest.json
+const imageCommit = manifest?.gitCommit ?? commit ?? (console_.match(/artifacts\/images\/([0-9a-f]{40})\.tar/) || [])[1] ?? 'unknown';
+log('build ok;', manifest ? 'manifest read from the console' : 'manifest not readable from the console (the image carries it; the first box run reports it)', '- waiting for the builder to stop');
 aws('ec2', 'wait', 'instance-stopped', '--instance-ids', builder);
 
 // 4. image
-const name = `mieruka-runner-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${commit.slice(0, 7)}-${Date.now().toString(36)}`;
-const tagImage = kind => `ResourceType=${kind},Tags=[{Key=Project,Value=mieruka},{Key=Role,Value=runner-image},{Key=Name,Value=${name}},{Key=GitCommit,Value=${commit}}]`;
-const ami = awsJson('ec2', 'create-image', '--instance-id', builder, '--name', name, '--description', `Mieruka runner box, harness ${commit.slice(0, 12)}, Glazyr ${manifest.versions.glazyr.version}, Playwright MCP ${manifest.versions.playwrightMcp.version}`,
+const name = `mieruka-runner-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${imageCommit.slice(0, 7)}-${Date.now().toString(36)}`;
+const tagImage = kind => `ResourceType=${kind},Tags=[{Key=Project,Value=mieruka},{Key=Role,Value=runner-image},{Key=Name,Value=${name}},{Key=GitCommit,Value=${imageCommit}}]`;
+const ami = awsJson('ec2', 'create-image', '--instance-id', builder, '--name', name, '--description', `Mieruka runner box, harness ${imageCommit.slice(0, 12)}${manifest ? `, Glazyr ${manifest.versions.glazyr.version}, Playwright MCP ${manifest.versions.playwrightMcp.version}` : ''}`,
   '--tag-specifications', tagImage('image'), tagImage('snapshot')).ImageId;
 log('image', ami, name);
 aws('ec2', 'wait', 'image-available', '--image-ids', ami);
 log('image available');
 terminate();
-const rec = { imageId: ami, name, region: REGION, gitCommit: commit, builder, baseAmi, builtAt: manifest.builtAt, manifest };
+const rec = { imageId: ami, name, region: REGION, gitCommit: imageCommit, builder, baseAmi, builtAt: manifest?.builtAt ?? null, manifest, manifestSource: manifest ? 'build console' : 'not read from the console; reported by the first box run' };
 const f = path.join(ROOT, 'infra', 'images', `${ami}.json`);
 fs.mkdirSync(path.dirname(f), { recursive: true });
 fs.writeFileSync(f, JSON.stringify(rec, null, 2) + '\n');
 log('wrote', path.relative(ROOT, f));
-console.log(JSON.stringify(rec.manifest.versions, null, 2));
+if (rec.manifest) console.log(JSON.stringify(rec.manifest.versions, null, 2));

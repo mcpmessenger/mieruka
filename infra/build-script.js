@@ -23,6 +23,15 @@ export function consoleText(output) {
   return /^[A-Za-z0-9+/=]+$/.test(o) ? Buffer.from(o, 'base64').toString('utf8') : o;
 }
 
+/** The manifest from MIERUKA-BUILD-MANIFEST-PART lines, or null if absent or incomplete (never a guess). */
+export function manifestFromConsole(text) {
+  const parts = [...String(text).matchAll(/MIERUKA-BUILD-MANIFEST-PART (\d+) ([A-Za-z0-9+/=]+)/g)].map(m => [Number(m[1]), m[2]]);
+  if (!parts.length) return null;
+  parts.sort((a, b) => a[0] - b[0]);
+  if (parts.some(([n], i) => n !== i + 1)) return null;           // a missing chunk
+  try { return JSON.parse(Buffer.from(parts.map(p => p[1]).join(''), 'base64').toString('utf8')); } catch { return null; }
+}
+
 /** The build result in console text: 'ok', 'failed' or null (still running), plus the steps seen. */
 export function buildStatus(text) {
   const steps = [...text.matchAll(/MIERUKA-BUILD-STEP ([^\r\n]+)/g)].map(m => m[1]);

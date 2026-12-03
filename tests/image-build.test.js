@@ -1,5 +1,5 @@
 import fs from 'fs';
-import { fillBuildScript, consoleText, buildStatus } from '../infra/build-script.js';
+import { fillBuildScript, consoleText, buildStatus, manifestFromConsole } from '../infra/build-script.js';
 
 const template = fs.readFileSync(new URL('../infra/box/build.sh', import.meta.url), 'utf8');
 const url = 'https://mieruka-runs-1-us-east-1.s3.us-east-1.amazonaws.com/artifacts/images/abc.tar?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Signature=$1$&x=%2F';
@@ -17,6 +17,24 @@ describe('image build script fill', () => {
   });
   test('a template without the assignment line is refused', () => {
     expect(() => fillBuildScript('echo hi', { archiveUrl: 'u', gitCommit: 'c' })).toThrow(/has no line ARCHIVE_URL/);
+  });
+});
+
+describe('manifest from the console', () => {
+  const manifest = { builtAt: 'x', gitCommit: 'c'.repeat(40), versions: { glazyr: { version: '0.3.5' }, note: 'y'.repeat(1500) } };
+  const b64 = Buffer.from(JSON.stringify(manifest)).toString('base64');
+  const chunks = b64.match(/.{1,400}/g);
+  const text = chunks.map((c, i) => `MIERUKA-BUILD-MANIFEST-PART ${i + 1} ${c}`).join('\r\n[noise]\r\n') + '\r\nMIERUKA-BUILD-OK\r\n';
+  test('chunks reassemble to the manifest, with console noise between them', () => {
+    expect(chunks.length).toBeGreaterThan(3);
+    expect(manifestFromConsole(text)).toEqual(manifest);
+  });
+  test('a missing chunk gives null, never a partial manifest', () => {
+    const missing = text.split('\r\n').filter(l => !l.startsWith('MIERUKA-BUILD-MANIFEST-PART 2 ')).join('\r\n');
+    expect(manifestFromConsole(missing)).toBeNull();
+  });
+  test('the single-line form that the console cut at ~1 KB is not parsed as a manifest', () => {
+    expect(manifestFromConsole('MIERUKA-BUILD-MANIFEST ' + b64.slice(0, 1364))).toBeNull();
   });
 });
 
