@@ -28,6 +28,8 @@ export default async function handler(req, res) {
   const id = url.searchParams.get('id');
   const clientIp = String(req.headers['x-real-ip'] || req.headers['x-forwarded-for'] || '').split(',')[0].trim();
   const headers = { 'content-type': 'application/json', 'x-mieruka-proxy': SECRET, 'x-mieruka-client-ip': clientIp };
+  // an operator launch carries its token; the intake checks it against its stored hash (the site never does)
+  if (typeof req.headers['x-mieruka-operator'] === 'string') headers['x-mieruka-operator'] = req.headers['x-mieruka-operator'];
   try {
     if (req.method === 'POST' && !id) {
       const body = await readBody(req);
