@@ -11,8 +11,10 @@
  *    decide, per step, whether it was completed.
  *
  * Generated domain (stated so a pass is not over-read):
- *  - Server-reported token counts are non-negative integers. Every call costs at least
- *    1 input token (a tool name is always sent).
+ *  - Server-reported token counts are non-negative integers. MCP calls cost at least 1 input
+ *    token (a tool name is always sent); a raw CDP round trip with empty strings can cost 0, so a
+ *    whole run can total 0 tokens. A completed run with 0 tokens is INVALID at receipt intake
+ *    (harness/intake.js); PBT 2's oracle models that rule (found by fast-check, seed -278570097).
  *  - Expected facts / phrases are non-empty alphanumeric strings.
  *
  * These tests only read fixtures they generate. They never touch app/state or harness/results.
@@ -25,7 +27,8 @@ import { verify } from '../harness/verifier.js';
 
 afterAll(() => freeEncoder());
 
-const RUNS = { numRuns: 200 };
+// PBT_SEED=<n> replays a run exactly (fast-check prints the seed of any failure).
+const RUNS = { numRuns: 200, ...(process.env.PBT_SEED ? { seed: Number(process.env.PBT_SEED) } : {}) };
 const CONFIG = { defaultModel: 'm', modelRate: { m: 0.000004, n: 0.0000008 } };
 const STACKS = ['glazyr', 'playwright', 'cdp'];
 const sha256 = text => crypto.createHash('sha256').update(text).digest('hex');
@@ -119,19 +122,35 @@ describe('PBT 1: token conservation', () => {
 // ── 2. ratio integrity ───────────────────────────────────────────────────────
 
 describe('PBT 2: ratio integrity', () => {
+  test('fixed case: the counterexample fast-check found (completed raw CDP run with 0 tokens)', () => {
+    const mk = (stack, tokensIn, success) => ({ runId: 'r', scenarioId: 's1', model: 'm', stack, tokensIn, tokensOut: 0, tokensTotal: tokensIn, actions: [{ seq: 1, tool: '', tokensIn, tokensOut: 0, durationMs: 0 }], success, latencyMs: 1 });
+    const receipt = computeReceipt([mk('glazyr', 1, false), mk('playwright', 1, false), mk('cdp', 0, true)], CONFIG);
+    expect(receipt.stacks[2]).toMatchObject({ stack: 'cdp', status: 'INVALID', success: false, tokensPerCorrectTask: Infinity });
+    expect(receipt.winner).toBe('none');
+  });
   test('tokens per correct task, cost and additionalTasks recomputed from raw calls match the receipt', () => {
     fc.assert(fc.property(threeRuns, fc.constantFrom('m', 'n'), (results, model) => {
       const withModel = results.map(r => ({ ...r, model }));
       const receipt = computeReceipt(withModel, CONFIG);
 
       // raw per-stack totals, recomputed only from the individual calls
-      const raw = withModel.map(r => ({ stack: r.stack, total: sum(r.actions.map(a => a.tokensIn + a.tokensOut)), ok: r.success }));
+      const raw = withModel.map(r => {
+        const total = sum(r.actions.map(a => a.tokensIn + a.tokensOut));
+        const invalid = r.success === true && total === 0;          // intake rule: instrumentation failure
+        return { stack: r.stack, total, invalid, ok: r.success === true && !invalid };
+      });
       const passing = raw.filter(r => r.ok);
       const best = passing.length ? Math.min(...passing.map(r => r.total)) : Infinity;
 
       expect(receipt.stacks.map(s => s.stack)).toEqual(STACKS);
       for (const r of raw) {
         const s = receipt.stacks.find(x => x.stack === r.stack);
+        if (r.invalid) {
+          expect(s).toMatchObject({ status: 'INVALID', tokensTotal: 0, success: false, tokensPerCorrectTask: Infinity, estimatedCostUSD: 0, additionalTasks: null, savingsSummary: null });
+          expect(receipt.winner).not.toBe(r.stack);
+          continue;
+        }
+        expect(s).not.toHaveProperty('status');
         expect(s.tokensTotal).toBe(r.total);
         expect(s.success).toBe(r.ok);
         expect(s.tokensPerCorrectTask).toBe(r.ok ? r.total : Infinity);
