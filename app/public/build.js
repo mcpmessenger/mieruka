@@ -20,7 +20,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { loadPublicData } from './data.js';
 import { renderHome, renderDashboard, renderReceiptsIndex, renderReceipt, renderNotFound, PUBLIC_CSS } from './render.js';
-import { renderRunPage } from './render-hosted.js';
+import { renderRunPage, renderEditionPage } from './render-hosted.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, '..', '..');
@@ -59,6 +59,13 @@ export function build({ stateDir = DEFAULT_STATE_DIR, outDir = DEFAULT_OUT_DIR, 
   write('receipts.html', renderReceiptsIndex(data));
   for (const r of data.receipts) write(path.join('receipts', `${r.id}.html`), renderReceipt(data, r));
   write('run.html', renderRunPage());
+  // hosted editions: a separate dataset from the fixture (runs.json is never read or written here)
+  const edDir = path.join(stateDir, 'hosted-editions');
+  if (fs.existsSync(edDir)) {
+    for (const f of fs.readdirSync(edDir).filter(n => /^[0-9]{4}-[0-9]{2}-[0-9]{2}[A-Za-z0-9-]*\.json$/.test(n)).sort()) {
+      write(path.join('editions', f.replace(/\.json$/, '.html')), renderEditionPage(JSON.parse(fs.readFileSync(path.join(edDir, f), 'utf8'))));
+    }
+  }
   write('404.html', renderNotFound(data));
   write('style.css', fs.readFileSync(styleFile, 'utf8'));
   write('public.css', PUBLIC_CSS);

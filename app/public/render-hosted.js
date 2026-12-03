@@ -79,6 +79,26 @@ export function renderHostedReceipt(rec, id) {
   return layout(`Hosted receipt ${String(id).slice(0, 8)}`, body, 'hosted', { sources: [] });
 }
 
+/**
+ * A hosted edition: one dated set of operator runs on runner boxes (app/state/hosted-editions/<id>.json).
+ * A separate dataset from the committed fixture (app/state/runs.json), never merged with it or compared with it.
+ */
+export function renderEditionPage(ed) {
+  const rows = ed.runs.map(r => `<tr><td>${esc(String(r.scenarioId).toUpperCase())}</td><td>${esc(stackLabel(r.stack))}</td><td>${esc(r.engine)}</td>
+    <td class="num">${r.status === 'done' || r.tokensTotal != null ? fmt(r.tokensTotal) : '—'}</td><td class="num">${r.latencyMs != null ? `${fmt(r.latencyMs)} ms` : '—'}</td>
+    <td>${r.success ? '<span class="pass">PASS</span>' : `<span class="fail">${r.status === 'done' ? 'FAIL' : esc(STATUS[r.status] ?? r.status)}</span>`}${r.note ? `<span class="cell-sub">${esc(r.note)}</span>` : ''}</td>
+    <td><a href="/receipts/${esc(r.receiptId)}"><code>${esc(String(r.receiptId).slice(0, 8))}</code></a></td></tr>`).join('');
+  const body = `
+    <p class="muted"><a href="/hosted">&larr; Hosted runs</a></p>
+    <h1>Hosted edition ${esc(ed.date)}</h1>
+    <p class="subtitle">Edition <code>${esc(ed.editionId)}</code>, run ${esc(ed.date)} on disposable runner boxes (image <code>${esc(ed.image?.imageId ?? '')}</code>, harness commit <code>${esc(String(ed.image?.gitCommit ?? '').slice(0, 7))}</code>). Operator launches, scripted scenarios, ceiling ${fmt(ed.caps?.tokens)} tokens per run.</p>
+    <p class="note">${esc(ed.disclosure ?? HOSTED_NOTE)} This edition is a separate dataset from the committed results (local runs, Glazyr 0.3.3) and is not compared with them.</p>
+    <div class="table-wrap"><table class="receipt-table"><thead><tr><th>Scenario</th><th>Stack</th><th>Engine</th><th class="num">Served tokens</th><th class="num">Latency</th><th>Result</th><th>Receipt</th></tr></thead><tbody>${rows}</tbody></table></div>
+    ${versionsTable(ed.versions)}
+    ${ed.notes?.length ? `<h2>Notes</h2><ul>${ed.notes.map(n => `<li>${esc(n)}</li>`).join('')}</ul>` : ''}`;
+  return layout(`Hosted edition ${ed.date}`, body, 'hosted', { sources: [] });
+}
+
 export function renderHostedIndex(list) {
   const rows = list.map(x => `<tr><td><a href="/receipts/${esc(x.id)}"><code>${esc(x.id)}</code></a></td><td>${esc(String(x.lastModified ?? '').replace('T', ' ').replace(/\.\d+Z$/, 'Z'))}</td></tr>`).join('');
   return layout('Hosted runs', `
