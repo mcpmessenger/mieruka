@@ -23,7 +23,8 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 const log = (...a) => console.log(`[${new Date().toISOString()}]`, ...a);
 const TAGS = kind => `ResourceType=${kind},Tags=[{Key=Project,Value=mieruka},{Key=Role,Value=image-builder},{Key=Name,Value=mieruka-image-builder}]`;
 
-const dirty = git('status', '--porcelain', '--', 'harness', 'app', 'infra', 'package.json', 'package-lock.json');
+// tracked changes only: the image is built from the archive of HEAD, which never contains untracked files
+const dirty = git('status', '--porcelain', '--untracked-files=no', '--', 'harness', 'app', 'infra', 'package.json', 'package-lock.json');
 if (dirty) throw new Error(`commit first: the image bakes HEAD, and these paths have changes:\n${dirty}`);
 const commit = git('rev-parse', 'HEAD');
 const out = Object.fromEntries(awsJson('cloudformation', 'describe-stacks', '--stack-name', 'mieruka-foundation').Stacks[0].Outputs.map(o => [o.OutputKey, o.OutputValue]));

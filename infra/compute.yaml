@@ -1,0 +1,357 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >-
+  Mieruka Online, Phase 1 compute: runner box launch template and role, the dispatcher (launches at most
+  MaxConcurrentBoxes boxes for waiting jobs), the sweeper (terminates overdue boxes, records jobs whose box
+  died) and the USD 50/month budget whose action disables the launcher. Tagged Project=mieruka.
+
+Parameters:
+  RunnerImageId:
+    Type: AWS::EC2::Image::Id
+    Description: The runner box image built by infra/build-image.mjs
+  RunnerInstanceType:
+    Type: String
+    Default: t3.large
+  MaxConcurrentBoxes:
+    Type: Number
+    Default: 2
+  BoxMaxAgeMinutes:
+    Type: Number
+    Default: 35
+    Description: Sweeper backstop. Every box powers itself off at 30 minutes (hard-stop timer); per-run caps are shorter.
+  MonthlyBudgetUsd:
+    Type: Number
+    Default: 50
+
+Resources:
+  # ── runner box ────────────────────────────────────────────────────────────
+  RunnerRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: mieruka-runner
+      Description: Mieruka runner box - one job from the queue, decrypt its visitor key, write its record
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement: [{ Effect: Allow, Principal: { Service: ec2.amazonaws.com }, Action: 'sts:AssumeRole' }]
+      Policies:
+        - PolicyName: runner
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: ['sqs:ReceiveMessage', 'sqs:DeleteMessage', 'sqs:ChangeMessageVisibility']
+                Resource: !ImportValue mieruka-JobQueueArn
+              - Effect: Allow
+                Action: 'kms:Decrypt'
+                Resource: !ImportValue mieruka-VisitorKeyKmsKeyArn
+                Condition: { StringEquals: { 'kms:EncryptionContext:purpose': mieruka-visitor-key } }
+              - Effect: Allow
+                Action: 's3:PutObject'
+                Resource:
+                  - !Sub
+                    - 'arn:aws:s3:::${B}/receipts/*'
+                    - { B: !ImportValue mieruka-RunBucketName }
+                  - !Sub
+                    - 'arn:aws:s3:::${B}/jobs/*'
+                    - { B: !ImportValue mieruka-RunBucketName }
+                  - !Sub
+                    - 'arn:aws:s3:::${B}/logs/*'
+                    - { B: !ImportValue mieruka-RunBucketName }
+
+  RunnerInstanceProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties: { InstanceProfileName: mieruka-runner, Roles: [!Ref RunnerRole] }
+
+  RunnerLaunchTemplate:
+    Type: AWS::EC2::LaunchTemplate
+    Properties:
+      LaunchTemplateName: mieruka-runner
+      TagSpecifications:
+        - ResourceType: launch-template
+          Tags: [{ Key: Project, Value: mieruka }]
+      LaunchTemplateData:
+        ImageId: !Ref RunnerImageId
+        InstanceType: !Ref RunnerInstanceType
+        CreditSpecification: { CpuCredits: standard }      # no burst surcharges
+        IamInstanceProfile: { Arn: !GetAtt RunnerInstanceProfile.Arn }
+        InstanceInitiatedShutdownBehavior: terminate        # the box powers off when done; this destroys it
+        SecurityGroupIds: [!ImportValue mieruka-RunnerSecurityGroupId]
+        MetadataOptions: { HttpTokens: required, HttpPutResponseHopLimit: 1, HttpEndpoint: enabled }
+        BlockDeviceMappings:
+          - DeviceName: /dev/sda1
+            Ebs: { VolumeSize: 16, VolumeType: gp3, Encrypted: true, DeleteOnTermination: true }
+        TagSpecifications:
+          - ResourceType: instance
+            Tags: [{ Key: Project, Value: mieruka }, { Key: Role, Value: runner }, { Key: Name, Value: mieruka-runner }]
+          - ResourceType: volume
+            Tags: [{ Key: Project, Value: mieruka }, { Key: Role, Value: runner }]
+        UserData:
+          Fn::Base64: !Sub
+            - |
+              #cloud-config
+              write_files:
+                - path: /etc/mieruka/box.json
+                  permissions: '0644'
+                  content: '{"region":"${AWS::Region}","queueUrl":"${Q}","bucket":"${B}","vpcCidr":"10.42.0.0/16"}'
+            - { Q: !ImportValue mieruka-JobQueueUrl, B: !ImportValue mieruka-RunBucketName }
+
+  # ── dispatcher: launch boxes for waiting jobs, never more than MaxConcurrentBoxes ──
+  LauncherDenyPolicy:                 # attached to the dispatcher by the budget action (disables the launcher)
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      ManagedPolicyName: mieruka-launcher-disabled
+      Description: Attached by the Mieruka budget action - denies launching runner boxes
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement: [{ Effect: Deny, Action: 'ec2:RunInstances', Resource: '*' }]
+
+  DispatcherRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: mieruka-dispatcher
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement: [{ Effect: Allow, Principal: { Service: lambda.amazonaws.com }, Action: 'sts:AssumeRole' }]
+      ManagedPolicyArns: ['arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole']
+      Policies:
+        - PolicyName: dispatch
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - { Effect: Allow, Action: 'sqs:GetQueueAttributes', Resource: !ImportValue mieruka-JobQueueArn }
+              - { Effect: Allow, Action: 'ec2:DescribeInstances', Resource: '*' }
+              - Effect: Allow
+                Action: 'ec2:RunInstances'
+                Resource:
+                  - !Sub 'arn:aws:ec2:${AWS::Region}:${AWS::AccountId}:launch-template/${RunnerLaunchTemplate}'
+                  - !Sub 'arn:aws:ec2:${AWS::Region}::image/${RunnerImageId}'
+                  - !Sub 'arn:aws:ec2:${AWS::Region}:${AWS::AccountId}:instance/*'
+                  - !Sub 'arn:aws:ec2:${AWS::Region}:${AWS::AccountId}:volume/*'
+                  - !Sub 'arn:aws:ec2:${AWS::Region}:${AWS::AccountId}:network-interface/*'
+                  - !Sub
+                    - 'arn:aws:ec2:${AWS::Region}:${AWS::AccountId}:subnet/${S}'
+                    - { S: !ImportValue mieruka-PublicSubnetId }
+                  - !Sub
+                    - 'arn:aws:ec2:${AWS::Region}:${AWS::AccountId}:security-group/${G}'
+                    - { G: !ImportValue mieruka-RunnerSecurityGroupId }
+              - Effect: Allow
+                Action: 'ec2:CreateTags'
+                Resource: ['*']
+                Condition: { StringEquals: { 'ec2:CreateAction': RunInstances } }
+              - { Effect: Allow, Action: 'iam:PassRole', Resource: !GetAtt RunnerRole.Arn }
+
+  DispatcherFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: mieruka-dispatcher
+      Description: Launch runner boxes for waiting jobs (at most MAX_CONCURRENT boxes at once)
+      Runtime: nodejs22.x
+      Handler: index.handler
+      Role: !GetAtt DispatcherRole.Arn
+      Timeout: 30
+      ReservedConcurrentExecutions: 1   # one dispatcher at a time, so two cannot both see a free slot
+      Environment:
+        Variables:
+          QUEUE_URL: !ImportValue mieruka-JobQueueUrl
+          LAUNCH_TEMPLATE_ID: !Ref RunnerLaunchTemplate
+          SUBNET_ID: !ImportValue mieruka-PublicSubnetId
+          MAX_CONCURRENT: !Ref MaxConcurrentBoxes
+      Code:
+        ZipFile: |
+          const { SQSClient, GetQueueAttributesCommand } = require('@aws-sdk/client-sqs');
+          const { EC2Client, DescribeInstancesCommand, RunInstancesCommand } = require('@aws-sdk/client-ec2');
+          const sqs = new SQSClient({}), ec2 = new EC2Client({});
+          exports.handler = async () => {
+            const MAX = Number(process.env.MAX_CONCURRENT);
+            const q = (await sqs.send(new GetQueueAttributesCommand({ QueueUrl: process.env.QUEUE_URL,
+              AttributeNames: ['ApproximateNumberOfMessages', 'ApproximateNumberOfMessagesNotVisible'] }))).Attributes;
+            const waiting = Number(q.ApproximateNumberOfMessages), inFlight = Number(q.ApproximateNumberOfMessagesNotVisible);
+            const r = await ec2.send(new DescribeInstancesCommand({ Filters: [
+              { Name: 'tag:Project', Values: ['mieruka'] }, { Name: 'tag:Role', Values: ['runner'] },
+              { Name: 'instance-state-name', Values: ['pending', 'running'] }] }));
+            const boxes = r.Reservations.flatMap(x => x.Instances).length;
+            const booting = Math.max(0, boxes - inFlight);          // boxes that have not taken a job yet
+            const launch = Math.max(0, Math.min(waiting - booting, MAX - boxes));
+            let launched = [];
+            if (launch > 0) {
+              const out = await ec2.send(new RunInstancesCommand({ MinCount: 1, MaxCount: launch, SubnetId: process.env.SUBNET_ID,
+                LaunchTemplate: { LaunchTemplateId: process.env.LAUNCH_TEMPLATE_ID, Version: '$Latest' } }));
+              launched = out.Instances.map(i => i.InstanceId);
+            }
+            const summary = { waiting, inFlight, boxes, booting, max: MAX, launched };
+            console.log(JSON.stringify(summary));
+            return summary;
+          };
+      Tags: [{ Key: Project, Value: mieruka }]
+
+  DispatcherSchedule:
+    Type: AWS::Events::Rule
+    Properties:
+      Description: Mieruka - look for waiting jobs every minute
+      ScheduleExpression: rate(1 minute)
+      State: ENABLED
+      Targets: [{ Id: dispatcher, Arn: !GetAtt DispatcherFunction.Arn }]
+
+  DispatcherSchedulePermission:
+    Type: AWS::Lambda::Permission
+    Properties: { FunctionName: !Ref DispatcherFunction, Action: 'lambda:InvokeFunction', Principal: events.amazonaws.com, SourceArn: !GetAtt DispatcherSchedule.Arn }
+
+  # ── sweeper: overdue boxes, jobs whose box died ───────────────────────────
+  SweeperRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: mieruka-sweeper
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement: [{ Effect: Allow, Principal: { Service: lambda.amazonaws.com }, Action: 'sts:AssumeRole' }]
+      ManagedPolicyArns: ['arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole']
+      Policies:
+        - PolicyName: sweep
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - { Effect: Allow, Action: 'ec2:DescribeInstances', Resource: '*' }
+              - Effect: Allow
+                Action: 'ec2:TerminateInstances'
+                Resource: '*'
+                Condition: { StringEquals: { 'aws:ResourceTag/Project': mieruka, 'aws:ResourceTag/Role': runner } }
+              - Effect: Allow
+                Action: ['sqs:ReceiveMessage', 'sqs:DeleteMessage']
+                Resource: !ImportValue mieruka-JobDeadLetterQueueArn
+              - Effect: Allow
+                Action: 's3:PutObject'
+                Resource: !Sub
+                  - 'arn:aws:s3:::${B}/jobs/*'
+                  - { B: !ImportValue mieruka-RunBucketName }
+
+  SweeperFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: mieruka-sweeper
+      Description: Terminate runner boxes older than MAX_AGE_MINUTES; record jobs that reached the dead-letter queue
+      Runtime: nodejs22.x
+      Handler: index.handler
+      Role: !GetAtt SweeperRole.Arn
+      Timeout: 60
+      Environment:
+        Variables:
+          DLQ_URL: !Sub 'https://sqs.${AWS::Region}.amazonaws.com/${AWS::AccountId}/mieruka-jobs-dead'
+          BUCKET: !ImportValue mieruka-RunBucketName
+          MAX_AGE_MINUTES: !Ref BoxMaxAgeMinutes
+      Code:
+        ZipFile: |
+          const { EC2Client, DescribeInstancesCommand, TerminateInstancesCommand } = require('@aws-sdk/client-ec2');
+          const { SQSClient, ReceiveMessageCommand, DeleteMessageCommand } = require('@aws-sdk/client-sqs');
+          const { S3Client, PutObjectCommand } = require('@aws-sdk/client-s3');
+          const ec2 = new EC2Client({}), sqs = new SQSClient({}), s3 = new S3Client({});
+          exports.handler = async () => {
+            const maxAgeMs = Number(process.env.MAX_AGE_MINUTES) * 60000;
+            const r = await ec2.send(new DescribeInstancesCommand({ Filters: [
+              { Name: 'tag:Project', Values: ['mieruka'] }, { Name: 'tag:Role', Values: ['runner'] },
+              { Name: 'instance-state-name', Values: ['pending', 'running', 'stopping', 'stopped'] }] }));
+            const overdue = r.Reservations.flatMap(x => x.Instances).filter(i => Date.now() - new Date(i.LaunchTime).getTime() > maxAgeMs).map(i => i.InstanceId);
+            if (overdue.length) await ec2.send(new TerminateInstancesCommand({ InstanceIds: overdue }));
+            const dead = [];
+            for (;;) {
+              const m = await sqs.send(new ReceiveMessageCommand({ QueueUrl: process.env.DLQ_URL, MaxNumberOfMessages: 10, WaitTimeSeconds: 0 }));
+              if (!m.Messages || !m.Messages.length) break;
+              for (const msg of m.Messages) {
+                let jobId = null; try { jobId = JSON.parse(msg.Body).jobId; } catch (e) {}
+                if (jobId && /^[A-Za-z0-9-]{8,64}$/.test(jobId)) {
+                  await s3.send(new PutObjectCommand({ Bucket: process.env.BUCKET, Key: 'jobs/' + jobId + '.json', ContentType: 'application/json',
+                    Body: JSON.stringify({ jobId, status: 'failed', error: 'the runner box ended without finishing this job; it is not retried automatically', recordedAt: new Date().toISOString() }) }));
+                  dead.push(jobId);
+                }
+                await sqs.send(new DeleteMessageCommand({ QueueUrl: process.env.DLQ_URL, ReceiptHandle: msg.ReceiptHandle }));
+              }
+            }
+            const summary = { overdueTerminated: overdue, deadLettered: dead };
+            console.log(JSON.stringify(summary));
+            return summary;
+          };
+      Tags: [{ Key: Project, Value: mieruka }]
+
+  SweeperSchedule:
+    Type: AWS::Events::Rule
+    Properties:
+      Description: Mieruka - sweep overdue boxes and dead-lettered jobs every 5 minutes
+      ScheduleExpression: rate(5 minutes)
+      State: ENABLED
+      Targets: [{ Id: sweeper, Arn: !GetAtt SweeperFunction.Arn }]
+
+  SweeperSchedulePermission:
+    Type: AWS::Lambda::Permission
+    Properties: { FunctionName: !Ref SweeperFunction, Action: 'lambda:InvokeFunction', Principal: events.amazonaws.com, SourceArn: !GetAtt SweeperSchedule.Arn }
+
+  # ── budget: USD 50/month on Project=mieruka; at 100% the launcher is disabled ──
+  BudgetTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: mieruka-budget
+      Tags: [{ Key: Project, Value: mieruka }]
+
+  BudgetTopicPolicy:
+    Type: AWS::SNS::TopicPolicy
+    Properties:
+      Topics: [!Ref BudgetTopic]
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: { Service: budgets.amazonaws.com }
+            Action: 'sns:Publish'
+            Resource: !Ref BudgetTopic
+            Condition: { StringEquals: { 'aws:SourceAccount': !Ref 'AWS::AccountId' } }
+
+  BudgetActionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: mieruka-budget-action
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement: [{ Effect: Allow, Principal: { Service: budgets.amazonaws.com }, Action: 'sts:AssumeRole' }]
+      Policies:
+        - PolicyName: disable-launcher
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: ['iam:AttachRolePolicy', 'iam:DetachRolePolicy']
+                Resource: !GetAtt DispatcherRole.Arn
+                Condition: { ArnEquals: { 'iam:PolicyARN': !Ref LauncherDenyPolicy } }
+
+  MonthlyBudget:
+    Type: AWS::Budgets::Budget
+    Properties:
+      Budget:
+        BudgetName: mieruka-monthly
+        BudgetType: COST
+        TimeUnit: MONTHLY
+        BudgetLimit: { Amount: !Ref MonthlyBudgetUsd, Unit: USD }
+        CostFilters: { TagKeyValue: ['user:Project$mieruka'] }
+      NotificationsWithSubscribers:
+        - Notification: { NotificationType: ACTUAL, ComparisonOperator: GREATER_THAN, Threshold: 80, ThresholdType: PERCENTAGE }
+          Subscribers: [{ SubscriptionType: SNS, Address: !Ref BudgetTopic }]
+
+  BudgetDisableLauncher:
+    Type: AWS::Budgets::BudgetsAction
+    DependsOn: [MonthlyBudget, BudgetTopicPolicy]
+    Properties:
+      BudgetName: mieruka-monthly
+      NotificationType: ACTUAL
+      ActionType: APPLY_IAM_POLICY
+      ActionThreshold: { Type: PERCENTAGE, Value: 100 }
+      ApprovalModel: AUTOMATIC
+      ExecutionRoleArn: !GetAtt BudgetActionRole.Arn
+      Definition:
+        IamActionDefinition:
+          PolicyArn: !Ref LauncherDenyPolicy
+          Roles: [!Ref DispatcherRole]
+      Subscribers: [{ Type: SNS, Address: !Ref BudgetTopic }]
+
+Outputs:
+  RunnerLaunchTemplateId: { Value: !Ref RunnerLaunchTemplate, Export: { Name: mieruka-RunnerLaunchTemplateId } }
+  RunnerRoleArn: { Value: !GetAtt RunnerRole.Arn }
+  DispatcherFunctionName: { Value: !Ref DispatcherFunction, Export: { Name: mieruka-DispatcherFunctionName } }
+  SweeperFunctionName: { Value: !Ref SweeperFunction }
+  LauncherDenyPolicyArn: { Value: !Ref LauncherDenyPolicy }
+  BudgetTopicArn: { Value: !Ref BudgetTopic }
