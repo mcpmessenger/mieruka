@@ -192,7 +192,7 @@ async function jobTask(job, cfg) {
   const receipt = computeReceiptFor([doc.result], config);
   const stoppedBy = r.killedBy ?? doc.stoppedBy ?? null;
   return {
-    status: stoppedBy ? 'stopped' : 'done', stoppedBy, runId: job.jobId, receipt, results: [doc.result],
+    status: stoppedBy ? 'stopped' : doc.agent?.error ? 'failed' : 'done', stoppedBy, runId: job.jobId, receipt, results: [doc.result],
     task: doc.task, agent: doc.agent, verifier: doc.verifier, egress, stderrTail,
     costNote: config.modelRate?.[job.model] === undefined ? `estimatedCostUSD uses harness/config.json rates; none is configured for ${job.model}, so it reads 0` : null,
   };

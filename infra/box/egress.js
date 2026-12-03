@@ -37,10 +37,13 @@ export function egressRuleset({ runnerUid, allow, vpcCidr, s3Cidrs }) {
     '    type filter hook output priority 0; policy drop;',
     '    ct state established,related accept',
     // runner: no DNS (not even through the local stub), loopback for its own processes, the allowed hosts
-    `    meta skuid ${runnerUid} ip daddr 127.0.0.53 counter drop`,
+    `    meta skuid ${runnerUid} ip daddr 127.0.0.53 counter reject`,
     `    meta skuid ${runnerUid} oifname "lo" accept`,
     `    meta skuid ${runnerUid} ip daddr @run_allow4 tcp dport { 80, 443 } accept`,
-    `    meta skuid ${runnerUid} counter drop`,
+    // reject, not drop: a refused connection must fail at once (with drop, npx and Playwright MCP waited
+    // on TCP retries until their start-up timed out: acceptance run 1)
+    `    meta skuid ${runnerUid} meta l4proto tcp counter reject with tcp reset`,
+    `    meta skuid ${runnerUid} counter reject`,
     // everyone else on the box: loopback, metadata + time sync, the VPC, S3 via its gateway
     '    oifname "lo" accept',
     '    ip daddr { 169.254.169.254, 169.254.169.123 } accept',

@@ -68,16 +68,18 @@ describe('box egress ruleset', () => {
     expect(rules).toContain('elements = { 3.210.94.60, 54.243.101.11, 160.79.104.10 }');
     expect(rules).not.toContain('2607:6bc0::10');
     expect(lines).toContain('meta skuid 999 ip daddr @run_allow4 tcp dport { 80, 443 } accept');
-    expect(lines).toContain('meta skuid 999 counter drop');
+    expect(lines).toContain('meta skuid 999 meta l4proto tcp counter reject with tcp reset');
+    expect(lines).toContain('meta skuid 999 counter reject');
+    expect(rules).not.toMatch(/meta skuid 999 .*drop/);   // refusals fail fast, they never hang
   });
   test('runner has no DNS, not even through the local stub: the stub drop comes before loopback accept', () => {
-    const stub = lines.indexOf('meta skuid 999 ip daddr 127.0.0.53 counter drop');
+    const stub = lines.indexOf('meta skuid 999 ip daddr 127.0.0.53 counter reject');
     const lo = lines.indexOf('meta skuid 999 oifname "lo" accept');
     expect(stub).toBeGreaterThan(-1);
     expect(stub).toBeLessThan(lo);
   });
   test('runner rules come before the box-wide allowances (metadata, VPC, S3)', () => {
-    const runnerDrop = lines.indexOf('meta skuid 999 counter drop');
+    const runnerDrop = lines.indexOf('meta skuid 999 counter reject');
     for (const l of ['ip daddr { 169.254.169.254, 169.254.169.123 } accept', 'ip daddr 10.42.0.0/16 accept', 'ip daddr @s3_ranges tcp dport 443 accept']) {
       expect(lines.indexOf(l)).toBeGreaterThan(runnerDrop);
     }

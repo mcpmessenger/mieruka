@@ -66,7 +66,7 @@ async function callAnthropic({ model, apiKey, system, messages, tools, maxTokens
     else out.push(m);
   }
   const j = await post(fetchImpl, 'https://api.anthropic.com/v1/messages', { 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' }, {
-    model, max_tokens: maxTokens, temperature: 0, system,
+    model, max_tokens: maxTokens, system,   // no temperature: current models reject it
     tools: tools.map(t => ({ name: t.name, description: t.description, input_schema: t.parameters })),
     messages: out,
   }, apiKey);
@@ -83,7 +83,7 @@ async function callOpenAI({ model, apiKey, system, messages, tools, maxTokens, f
     return { role: 'user', content: m.content };
   })];
   const j = await post(fetchImpl, 'https://api.openai.com/v1/chat/completions', { authorization: `Bearer ${apiKey}` }, {
-    model, max_tokens: maxTokens, temperature: 0, messages: msgs,
+    model, max_tokens: maxTokens, messages: msgs,
     tools: tools.map(t => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.parameters } })),
   }, apiKey);
   const msg = j.choices?.[0]?.message ?? {};

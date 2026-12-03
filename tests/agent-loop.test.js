@@ -114,3 +114,16 @@ describe('key non-persistence on the box', () => {
     expect(src).toMatch(/redact\(JSON\.stringify\(out\), apiKey\)/);
   });
 });
+
+describe('model request bodies', () => {
+  test('no sampling parameters are sent (current models reject temperature)', async () => {
+    const { callModel } = await import('../harness/hosted/providers.js');
+    for (const provider of ['anthropic', 'openai']) {
+      let sent;
+      const fetchImpl = async (url, init) => { sent = JSON.parse(init.body); return { ok: true, text: async () => JSON.stringify(provider === 'anthropic' ? { content: [], usage: {} } : { choices: [{ message: {} }], usage: {} }) }; };
+      await callModel({ provider, model: 'm', apiKey: 'sk-ant-' + 'x'.repeat(30), system: 's', messages: [{ role: 'user', content: 'hi' }], tools: [], fetchImpl });
+      expect(sent).not.toHaveProperty('temperature');
+      expect(sent).not.toHaveProperty('top_p');
+    }
+  });
+});
