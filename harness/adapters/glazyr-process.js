@@ -12,11 +12,11 @@
  */
 
 import { execFileSync } from 'child_process';
+import { hostExec } from './glazyr-host.js';
 
-const DISTRO = ['-d', 'glazyr-internal', '-u', 'root', '--'];
-
+// Inside WSL by default; directly on the host when MIERUKA_GLAZYR_MODE=native (glazyr-host.js).
 function wsl(args) {
-  return execFileSync('wsl.exe', [...DISTRO, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+  return hostExec(args);
 }
 
 function ps() {

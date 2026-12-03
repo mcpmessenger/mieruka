@@ -11,7 +11,7 @@
  * transport "builtin", no toolMap, and runs on the legacy engine only.
  */
 
-import { PINNED_INSTALL, PINNED_HOME } from '../adapters/glazyr.js';
+import { glazyrLaunch } from '../adapters/glazyr-host.js';
 
 export const PRESET_IDS = ['glazyr', 'playwright', 'cdp', 'axtree'];
 
@@ -20,9 +20,10 @@ const GLAZYR = {
   name: 'Glazyr',
   builtin: true,
   transport: 'stdio',
-  // Mirrors harness/adapters/glazyr.js: the pinned 0.3.3 install with its own GLAZYR_HOME.
-  command: 'wsl.exe',
-  args: ['-d', 'glazyr-internal', '-u', 'root', '--', 'env', `GLAZYR_HOME=${PINNED_HOME}`, 'node', `${PINNED_INSTALL}/node_modules/@glazyr/mcp/launcher.js`],
+  // Mirrors harness/adapters/glazyr.js: by default the pinned 0.3.3 install in WSL with its own
+  // GLAZYR_HOME; on a Linux host with MIERUKA_GLAZYR_MODE=native, launcher.js run directly.
+  command: glazyrLaunch().command,
+  args: glazyrLaunch().args,
   headers: [],
   // Glazyr addresses elements by node ids it prints in its read output, so type / click / submit
   // use `bind` (a regex capture over the last read) to find the id. Everything else is a plain template.

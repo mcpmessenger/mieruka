@@ -18,25 +18,19 @@
  * @returns {Promise<import('./types.js').AdapterResult>}
  */
 
-import { execFileSync } from 'child_process';
 import { createMcpClient } from './mcp-client.js';
 import { createCounter } from '../counter.js';
 import { launcherPids, residentPids, killPid } from './glazyr-process.js';
+import { glazyrLaunch, hostExec, PINNED_INSTALL as HOST_PINNED_INSTALL, PINNED_HOME as HOST_PINNED_HOME } from './glazyr-host.js';
 
 // WSL launcher config — mirrors .kiro/settings/mcp.json: the PINNED 0.3.3
 // install with its own GLAZYR_HOME, so its resident bridge is the 0.3.3 one.
 // (The default install at /root/.glazyr is 0.3.4; resume-01 uses that one on
 // purpose, through its own config in harness/resume-01/task.mjs.)
-export const PINNED_INSTALL = '/root/mieruka-glazyr-install';
-export const PINNED_HOME    = '/root/mieruka-glazyr-home';
-const GLAZYR_COMMAND = 'wsl.exe';
-const GLAZYR_ARGS    = [
-  '-d', 'glazyr-internal',
-  '-u', 'root',
-  '--',
-  'env', `GLAZYR_HOME=${PINNED_HOME}`,
-  'node', `${PINNED_INSTALL}/node_modules/@glazyr/mcp/launcher.js`,
-];
+// Where Glazyr runs is chosen by MIERUKA_GLAZYR_MODE (see glazyr-host.js). Unset = the WSL path
+// above, unchanged; "native" = a Linux host running launcher.js directly (the hosted runner box).
+export const PINNED_INSTALL = HOST_PINNED_INSTALL;
+export const PINNED_HOME    = HOST_PINNED_HOME;
 
 /**
  * Which bridge actually served this session, from glazyr_status's bridge pid:
@@ -48,7 +42,7 @@ function servedBy(statusText, toolNames) {
   const out = { bridgePid: pid, toolCount: toolNames.length, hasTrace: toolNames.includes('glazyr_trace') };
   if (!pid) return out;
   try {
-    const wsl = a => execFileSync('wsl.exe', ['-d', 'glazyr-internal', '-u', 'root', '--', ...a], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+    const wsl = a => hostExec(a).trim();
     out.bridgeCmd = wsl(['ps', '-o', 'args=', '-p', String(pid)]);
     out.installDir = (out.bridgeCmd.match(/(\/\S+\/node_modules\/@glazyr\/mcp)\/bridge\//) || [])[1] ?? null;
     if (out.installDir) out.version = JSON.parse(wsl(['cat', `${out.installDir}/package.json`])).version;
@@ -72,7 +66,8 @@ export async function runGlazyr({ scenarioId, runScenario, trackProcess = false,
   let client;
   try {
     const before = proc ? launcherPids() : null;
-    client = await createMcpClient({ command: GLAZYR_COMMAND, args: GLAZYR_ARGS });
+    const launch = glazyrLaunch();
+    client = await createMcpClient({ command: launch.command, args: launch.args });
     if (proc) {
       // This session's launcher is the one that appeared while connecting.
       const started = launcherPids().filter(p => !before.includes(p));
