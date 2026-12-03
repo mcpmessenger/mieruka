@@ -95,6 +95,19 @@ CHROMIUM_PATH=$(find /opt/mieruka/ms-playwright -path '*chrome-linux*/chrome' -t
 CHROMIUM_DIR=$(basename "$(dirname "$(dirname "${CHROMIUM_PATH}")")")
 test -x "${CHROMIUM_PATH}"
 "${CHROMIUM_PATH}" --version || true
+# The MCP SDK starts stdio servers with only HOME, LOGNAME, PATH, SHELL, TERM and USER, so
+# PLAYWRIGHT_BROWSERS_PATH never reaches Playwright MCP and it looks in its default,
+# $HOME/.cache/ms-playwright (acceptance run 3). Link the default to the installed browsers.
+mkdir -p /home/runner/.cache
+ln -sfn /opt/mieruka/ms-playwright /home/runner/.cache/ms-playwright
+chown -h runner:runner /home/runner/.cache /home/runner/.cache/ms-playwright
+# check: the exact path Playwright expects without PLAYWRIGHT_BROWSERS_PATH, run as runner with the SDK's env only
+PW_DEFAULT_CHROME="/home/runner/.cache/ms-playwright/${CHROMIUM_PATH#/opt/mieruka/ms-playwright/}"
+if ! timeout 60 setpriv --reuid=runner --regid=runner --init-groups env -i HOME=/home/runner LOGNAME=runner USER=runner SHELL=/bin/sh TERM=dumb PATH=/usr/local/bin:/usr/bin:/bin test -x "${PW_DEFAULT_CHROME}"; then
+  echo "MIERUKA-BUILD-FAILED playwright default browser path ${PW_DEFAULT_CHROME} is not executable for the runner user"; sync; systemctl poweroff; exit 1
+fi
+PW_DEFAULT_VERSION=$(timeout 60 setpriv --reuid=runner --regid=runner --init-groups env -i HOME=/home/runner LOGNAME=runner USER=runner SHELL=/bin/sh TERM=dumb PATH=/usr/local/bin:/usr/bin:/bin "${PW_DEFAULT_CHROME}" --headless --no-sandbox --version 2>/dev/null || true)
+echo "playwright default browser path ok: ${PW_DEFAULT_CHROME} (${PW_DEFAULT_VERSION})"
 
 step "s3 address ranges for the egress rules"
 fetch https://ip-ranges.amazonaws.com/ip-ranges.json | jq '[.prefixes[] | select(.service=="S3" and .region=="us-east-1") | .ip_prefix]' > /opt/mieruka/s3-ranges.json

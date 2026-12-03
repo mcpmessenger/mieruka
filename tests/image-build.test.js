@@ -38,6 +38,17 @@ describe('manifest from the console', () => {
   });
 });
 
+describe('Playwright browser path without PLAYWRIGHT_BROWSERS_PATH (acceptance run 3)', () => {
+  test('the default path links to the installed browsers and the build fails if the runner cannot reach it', () => {
+    expect(template).toMatch(/^ln -sfn \/opt\/mieruka\/ms-playwright \/home\/runner\/\.cache\/ms-playwright$/m);
+    const check = template.slice(template.indexOf('PW_DEFAULT_CHROME='));
+    expect(check).toMatch(/env -i HOME=\/home\/runner/);                    // the SDK's environment only
+    expect(check.slice(0, check.indexOf('PW_DEFAULT_VERSION='))).not.toMatch(/PLAYWRIGHT_BROWSERS_PATH=/);
+    expect(check).toMatch(/MIERUKA-BUILD-FAILED playwright default browser path/);
+    expect(template.indexOf('ln -sfn /opt/mieruka/ms-playwright')).toBeLessThan(template.indexOf('step "manifest"'));
+  });
+});
+
 describe('builder console reading', () => {
   test('decoded console text is used as is; base64 is decoded', () => {
     const text = 'boot...\nMIERUKA-BUILD-STEP node\n';
