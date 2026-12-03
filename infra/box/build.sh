@@ -16,6 +16,8 @@ PW_MCP_VERSION='0.0.86'
 GLAZYR_HOME=/var/lib/mieruka/glazyr-home
 export DEBIAN_FRONTEND=noninteractive
 step() { echo "MIERUKA-BUILD-STEP $*"; }
+# every download: bounded connect time, retries, and abort+retry when a transfer stalls (< 100 kB/s for 60 s)
+fetch() { curl -fsSL --connect-timeout 20 --max-time 900 --retry 5 --retry-all-errors --retry-delay 5 --speed-limit 100000 --speed-time 60 "$@"; }
 
 step "packages"
 systemctl stop unattended-upgrades.service apt-daily.timer apt-daily-upgrade.timer 2>/dev/null || true
@@ -27,50 +29,66 @@ apt-get install -y -qq ca-certificates curl xz-utils jq python3 python3-venv pyt
 systemctl disable --now ssh.socket ssh.service 2>/dev/null || true
 
 step "node"
-NODE_TAR=$(curl -fsSL https://nodejs.org/dist/latest-v24.x/SHASUMS256.txt | awk '/linux-x64.tar.xz$/{print $2}')
-curl -fsSL -o "/tmp/${NODE_TAR}" "https://nodejs.org/dist/latest-v24.x/${NODE_TAR}"
-(cd /tmp && curl -fsSL https://nodejs.org/dist/latest-v24.x/SHASUMS256.txt | grep " ${NODE_TAR}\$" | sha256sum -c -)
+NODE_TAR=$(fetch https://nodejs.org/dist/latest-v24.x/SHASUMS256.txt | awk '/linux-x64.tar.xz$/{print $2}')
+fetch -o "/tmp/${NODE_TAR}" "https://nodejs.org/dist/latest-v24.x/${NODE_TAR}"
+(cd /tmp && fetch https://nodejs.org/dist/latest-v24.x/SHASUMS256.txt | grep " ${NODE_TAR}\$" | sha256sum -c -)
 tar -xJf "/tmp/${NODE_TAR}" -C /usr/local --strip-components=1
 node -v
 
 step "runner user and layout"
 useradd --system --create-home --home-dir /home/runner --shell /usr/sbin/nologin runner
 mkdir -p /opt/mieruka/src /opt/mieruka/glazyr /opt/mieruka/ms-playwright "${GLAZYR_HOME}" /etc/mieruka
-curl -fsSL -o /tmp/mieruka.tar "${ARCHIVE_URL}"
+fetch -o /tmp/mieruka.tar "${ARCHIVE_URL}"
 tar -xf /tmp/mieruka.tar -C /opt/mieruka/src
 mv /opt/mieruka/src /opt/mieruka/app
 cp -r /opt/mieruka/app/infra/box /opt/mieruka/box
-(cd /opt/mieruka/app && npm ci --omit=dev --ignore-scripts --no-audit --no-fund)
-(cd /opt/mieruka/box && npm ci --omit=dev --ignore-scripts --no-audit --no-fund)
+(cd /opt/mieruka/app && timeout 900 npm ci --omit=dev --ignore-scripts --no-audit --no-fund)
+(cd /opt/mieruka/box && timeout 900 npm ci --omit=dev --ignore-scripts --no-audit --no-fund)
 mkdir -p /opt/mieruka/app/harness/results
 chown -R runner:runner /opt/mieruka/app/harness/results /home/runner "${GLAZYR_HOME}" /opt/mieruka/ms-playwright
 
 step "glazyr ${GLAZYR_VERSION}"
-(cd /opt/mieruka/glazyr && npm init -y >/dev/null && npm install --ignore-scripts --save-exact --no-audit --no-fund "@glazyr/mcp@${GLAZYR_VERSION}")
+(cd /opt/mieruka/glazyr && npm init -y >/dev/null && timeout 900 npm install --ignore-scripts --save-exact --no-audit --no-fund "@glazyr/mcp@${GLAZYR_VERSION}")
+# The launcher would download its browser bundle on first run with no timeout or retry (a build stalled
+# there for 35 minutes). Fetch it here instead, extract it exactly as the launcher does, and check the
+# pinned SHA-256 of the browser binary before anything uses it. The launcher then finds the browser in
+# place and skips its own download.
+GLAZYR_BUNDLE_VERSION=$(grep -oE "BUNDLE_VERSION = '[0-9.]+'" /opt/mieruka/glazyr/node_modules/@glazyr/mcp/launcher.js | grep -oE "[0-9.]+")
+GLAZYR_BUNDLE_URL_USED="https://github.com/mcpmessenger/glazyr-mcp/releases/download/v${GLAZYR_BUNDLE_VERSION}/glazyr-browser-linux-x64.tar.xz"
+grep -q 'releases/download/v${BUNDLE_VERSION}/glazyr-browser-linux-x64.tar.xz' /opt/mieruka/glazyr/node_modules/@glazyr/mcp/launcher.js
+echo "glazyr bundle ${GLAZYR_BUNDLE_VERSION}: ${GLAZYR_BUNDLE_URL_USED}"
+mkdir -p "${GLAZYR_HOME}/browser"
+fetch -o /tmp/glazyr-bundle.tar.xz "${GLAZYR_BUNDLE_URL_USED}"
+GLAZYR_BUNDLE_SHA256=$(sha256sum /tmp/glazyr-bundle.tar.xz | cut -d' ' -f1)
+tar -xJf /tmp/glazyr-bundle.tar.xz -C "${GLAZYR_HOME}/browser" --strip-components=1
+chmod 0755 "${GLAZYR_HOME}/browser/headless_shell"
+rm -f /tmp/glazyr-bundle.tar.xz
+GOT_SHA=$(sha256sum "${GLAZYR_HOME}/browser/headless_shell" | cut -d' ' -f1)
+echo "glazyr headless_shell sha256: ${GOT_SHA} (bundle archive sha256 ${GLAZYR_BUNDLE_SHA256})"
+if [ "${GOT_SHA}" != "${GLAZYR_SHELL_SHA256}" ]; then echo "MIERUKA-BUILD-FAILED glazyr browser bundle sha256 ${GOT_SHA} != pinned ${GLAZYR_SHELL_SHA256}"; sync; systemctl poweroff; exit 1; fi
+chown -R runner:runner "${GLAZYR_HOME}"
 LAUNCHER=/opt/mieruka/glazyr/node_modules/@glazyr/mcp/launcher.js
 # run from the app directory so the MCP SDK resolves from its node_modules
 cp /opt/mieruka/box/glazyr-warm.mjs /opt/mieruka/app/glazyr-warm.mjs
-setpriv --reuid=runner --regid=runner --init-groups env HOME=/home/runner PATH=/usr/local/bin:/usr/bin:/bin \
+timeout 600 setpriv --reuid=runner --regid=runner --init-groups env HOME=/home/runner PATH=/usr/local/bin:/usr/bin:/bin \
   node /opt/mieruka/app/glazyr-warm.mjs "${LAUNCHER}" "${GLAZYR_HOME}"
 rm -f /opt/mieruka/app/glazyr-warm.mjs
 pkill -u runner -f 'glazyr_mcp.py --resident' || true
 pkill -u runner -f 'headless_shell' || true
 sleep 2
 rm -f "${GLAZYR_HOME}"/resident.*
-GOT_SHA=$(sha256sum "${GLAZYR_HOME}/browser/headless_shell" | cut -d' ' -f1)
-echo "glazyr headless_shell sha256: ${GOT_SHA}"
-if [ "${GOT_SHA}" != "${GLAZYR_SHELL_SHA256}" ]; then echo "MIERUKA-BUILD-FAILED glazyr browser bundle sha256 ${GOT_SHA} != pinned ${GLAZYR_SHELL_SHA256}"; sync; systemctl poweroff; exit 1; fi
-GLAZYR_BUNDLE_VERSION=$(grep -oE "BUNDLE_VERSION = '[0-9.]+'" "${LAUNCHER}" | grep -oE "[0-9.]+")
+RECHECK_SHA=$(sha256sum "${GLAZYR_HOME}/browser/headless_shell" | cut -d' ' -f1)
+if [ "${RECHECK_SHA}" != "${GLAZYR_SHELL_SHA256}" ]; then echo "MIERUKA-BUILD-FAILED glazyr browser changed during the warm start: ${RECHECK_SHA}"; sync; systemctl poweroff; exit 1; fi
 
 step "playwright mcp ${PW_MCP_VERSION}"
 PW_CORE=$(cd /tmp && npm view "@playwright/mcp@${PW_MCP_VERSION}" dependencies.playwright)
-PLAYWRIGHT_BROWSERS_PATH=/opt/mieruka/ms-playwright npx --yes "playwright@${PW_CORE}" install --with-deps chromium
+PLAYWRIGHT_BROWSERS_PATH=/opt/mieruka/ms-playwright timeout 1200 npx --yes "playwright@${PW_CORE}" install --with-deps chromium
 chown -R runner:runner /opt/mieruka/ms-playwright
 runas() { setpriv --reuid=runner --regid=runner --init-groups env HOME=/home/runner PATH=/usr/local/bin:/usr/bin:/bin PLAYWRIGHT_BROWSERS_PATH=/opt/mieruka/ms-playwright "$@"; }
-runas npx --yes "@playwright/mcp@${PW_MCP_VERSION}" --help >/dev/null
-runas npx --yes "@playwright/mcp@latest" --help >/dev/null
+timeout 600 runas npx --yes "@playwright/mcp@${PW_MCP_VERSION}" --help >/dev/null
+timeout 600 runas npx --yes "@playwright/mcp@latest" --help >/dev/null
 # the harness spawns "npx --yes @playwright/mcp@latest"; prove it starts with no network at all
-PW_OFFLINE_VERSION=$(unshare -n setpriv --reuid=runner --regid=runner --init-groups env HOME=/home/runner PATH=/usr/local/bin:/usr/bin:/bin npm_config_offline=true npx --yes @playwright/mcp@latest --version)
+PW_OFFLINE_VERSION=$(timeout 120 unshare -n setpriv --reuid=runner --regid=runner --init-groups env HOME=/home/runner PATH=/usr/local/bin:/usr/bin:/bin npm_config_offline=true npx --yes @playwright/mcp@latest --version)
 echo "playwright mcp, offline: ${PW_OFFLINE_VERSION}"
 CHROMIUM_PATH=$(find /opt/mieruka/ms-playwright -path '*chrome-linux*/chrome' -type f | head -1)
 CHROMIUM_DIR=$(basename "$(dirname "$(dirname "${CHROMIUM_PATH}")")")
@@ -78,17 +96,17 @@ test -x "${CHROMIUM_PATH}"
 "${CHROMIUM_PATH}" --version || true
 
 step "s3 address ranges for the egress rules"
-curl -fsSL https://ip-ranges.amazonaws.com/ip-ranges.json | jq '[.prefixes[] | select(.service=="S3" and .region=="us-east-1") | .ip_prefix]' > /opt/mieruka/s3-ranges.json
+fetch https://ip-ranges.amazonaws.com/ip-ranges.json | jq '[.prefixes[] | select(.service=="S3" and .region=="us-east-1") | .ip_prefix]' > /opt/mieruka/s3-ranges.json
 test "$(jq length /opt/mieruka/s3-ranges.json)" -gt 0
 
 step "manifest"
 AX_FORMAT=$(grep -oE "FORMAT_VERSION = '[a-z0-9]+'" /opt/mieruka/app/harness/adapters/axtree.js | grep -oE "'[a-z0-9]+'" | tr -d "'")
 jq -n --arg built "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --arg commit "${GIT_COMMIT}" --arg node "$(node -v)" --arg ubuntu "$(. /etc/os-release; echo "$VERSION")" \
-  --arg glazyr "${GLAZYR_VERSION}" --arg gsha "${GOT_SHA}" --arg gbundle "${GLAZYR_BUNDLE_VERSION}" \
+  --arg glazyr "${GLAZYR_VERSION}" --arg gsha "${GOT_SHA}" --arg gbundle "${GLAZYR_BUNDLE_VERSION}" --arg gbsha "${GLAZYR_BUNDLE_SHA256}" \
   --arg pwmcp "${PW_OFFLINE_VERSION}" --arg pwcore "${PW_CORE}" --arg chromium "${CHROMIUM_DIR}" --arg cpath "${CHROMIUM_PATH}" --arg ax "${AX_FORMAT}" \
   '{builtAt:$built, gitCommit:$commit, chromiumPath:$cpath,
     versions:{ node:$node, ubuntu:$ubuntu,
-      glazyr:{ package:"@glazyr/mcp", version:$glazyr, browserBundle:$gbundle, headlessShellSha256:$gsha },
+      glazyr:{ package:"@glazyr/mcp", version:$glazyr, browserBundle:$gbundle, browserBundleSha256:$gbsha, headlessShellSha256:$gsha },
       playwrightMcp:{ package:"@playwright/mcp", version:$pwmcp, playwright:$pwcore, browser:$chromium },
       rawCdp:{ driver:"puppeteer-core (harness)", browser:$chromium },
       axtree:{ adapter:"harness/adapters/axtree.js", perceptionFormat:("axtree/"+$ax), browser:$chromium } } }' > /opt/mieruka/manifest.json
