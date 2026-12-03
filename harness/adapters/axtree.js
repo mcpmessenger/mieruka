@@ -428,8 +428,8 @@ function wrapCdpSession(session) {
 }
 
 /**
- * Launch headless Chromium, open a CDP session, hand a verb session to `run`, close the browser.
- * The caller owns the counter, so a partial run can still be reported.
+ * Launch headless Chromium, open a CDP session, hand a verb session to `run(session, { page })`, close
+ * the browser. The caller owns the counter, so a partial run can still be reported.
  */
 export async function runAxtreeSession({ counter, run }) {
   const browser = await puppeteer.launch({ executablePath: resolveChromiumPath(), headless: true, args: ['--no-sandbox', '--disable-setuid-sandbox'] });
@@ -439,7 +439,9 @@ export async function runAxtreeSession({ counter, run }) {
     const cdp = wrapCdpSession(await page.createCDPSession());
     await cdp.send('Page.enable');
     await cdp.send('Accessibility.enable');
-    return await run(createAxSession({ cdp, counter }));
+    // `page` is handed to the caller for the hosted verifier's own page-state read (harness/hosted/page-state.js);
+    // the AX session itself never runs page script.
+    return await run(createAxSession({ cdp, counter }), { page });
   } finally {
     await browser.close().catch(() => {});
   }

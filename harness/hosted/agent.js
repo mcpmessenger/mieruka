@@ -2,8 +2,9 @@
  * agent.js — the hosted task agent: a model drives one stack through the six canonical verbs.
  *
  * The agent decides nothing about success. When it calls `finish` (or stops), the run ends and an
- * independent verifier (verify-task.js) compares a fresh read of the final page with the visitor's
- * expected end-state. The agent's own claim is recorded beside the verdict, never used for it.
+ * independent verifier (verify-task.js) compares the final page state, read from the browser itself
+ * (page-state.js), with the visitor's expected end-state. The agent's own claim is recorded beside
+ * the verdict, never used for it.
  *
  * Caps (any one stops the run, recorded as stopped with the cap named):
  *   tokens     served tokens (the Mieruka count) + model tokens (input + output), each against the cap
@@ -61,9 +62,13 @@ export async function runTaskAgent({ session, counter, provider, model, apiKey, 
 
   const messages = [];
   try {
-    const first = await session.navigate(startUrl);
+    // Every stack starts the same way: the harness navigates, then reads, and the model gets the read.
+    // Both are served tokens (counted). Some stacks need a read before acting (Glazyr's type).
+    await session.navigate(startUrl);
     steps.push({ tool: 'navigate', by: 'harness', args: { url: startUrl } });
-    messages.push({ role: 'user', content: `The browser is on the start page. Its current content:\n\n${clip(first)}` });
+    const first = await session.read();
+    steps.push({ tool: 'read', by: 'harness', args: {} });
+    messages.push({ role: 'user', content: `The browser is on the start page. Its current content:\n\n${clip(String(first ?? ''))}` });
     for (;;) {
       check();
       turns += 1;

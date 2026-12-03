@@ -1,0 +1,41 @@
+{
+  "imageId": "ami-03647eee4e93b29ed",
+  "name": "mieruka-runner-20261203-4ade7ab-mx734alm",
+  "region": "us-east-1",
+  "gitCommit": "4ade7ab6659ea94c146e183d98045525d0df055b",
+  "builder": "i-027b3dd544d86f9f9",
+  "baseAmi": "ami-014035e58e83d7505",
+  "builtAt": "2026-12-03T04:52:28Z",
+  "manifest": {
+    "builtAt": "2026-12-03T04:52:28Z",
+    "gitCommit": "4ade7ab6659ea94c146e183d98045525d0df055b",
+    "chromiumPath": "/opt/mieruka/ms-playwright/chromium-1255/chrome-linux64/chrome",
+    "versions": {
+      "node": "v24.23.0",
+      "ubuntu": "24.04.5 LTS (Noble Numbat)",
+      "glazyr": {
+        "package": "@glazyr/mcp",
+        "version": "0.3.5",
+        "browserBundle": "0.3.0",
+        "browserBundleSha256": "61563ece395351be04435e1ab4e16fccdc0327c2dc30e293076b3b121f4575ee",
+        "headlessShellSha256": "71a074930239907205246f09d6df2e2cd2c378ea6ad56c50d7622042477c0fd8"
+      },
+      "playwrightMcp": {
+        "package": "@playwright/mcp",
+        "version": "Version 0.0.86",
+        "playwright": "1.66.0-alpha-2026-11-18",
+        "browser": "chromium-1255"
+      },
+      "rawCdp": {
+        "driver": "puppeteer-core (harness)",
+        "browser": "chromium-1255"
+      },
+      "axtree": {
+        "adapter": "harness/adapters/axtree.js",
+        "perceptionFormat": "axtree/v4",
+        "browser": "chromium-1255"
+      }
+    }
+  },
+  "manifestSource": "build console"
+}

@@ -87,6 +87,111 @@ describe('independent verifier', () => {
   });
 });
 
+describe('every stack starts the same way (navigate, then read)', () => {
+  test('the harness navigates and reads; the model is given the read, and both are counted', async () => {
+    const counter = createCounter();
+    const calls = [];
+    const s = fakeSession(counter, '# url: https://example.test/\nPAGE-READ');
+    const session = { ...s, navigate: u => { calls.push('navigate'); s.navigate(u); return 'navigated (no page content)'; }, read: () => { calls.push('read'); return s.read(); } };
+    let firstMessage;
+    const model = async ({ messages }) => { firstMessage ??= messages[0].content; return { text: '', toolCalls: [{ id: '1', name: 'finish', input: { summary: 'x' } }], usage: { input: 1, output: 1 }, stop: 'tool_use', assistant: { role: 'assistant', raw: {} } }; };
+    const r = await runTaskAgent({ session, counter, provider: 'anthropic', model: 'm', apiKey: KEY, goal: 'g', startUrl: 'https://example.test/', caps: { tokens: 1e6, wallClockMs: 1e6, maxTurns: 10 }, callModelImpl: model });
+    expect(calls).toEqual(['navigate', 'read']);
+    expect(r.steps.slice(0, 2)).toEqual([{ tool: 'navigate', by: 'harness', args: { url: 'https://example.test/' } }, { tool: 'read', by: 'harness', args: {} }]);
+    expect(firstMessage).toMatch(/PAGE-READ/);
+    expect(counter.getActions().map(a => a.tool)).toEqual(['navigate', 'read']);
+  });
+});
+
+describe('verification method page-state/v2 (the final page read from the browser itself)', () => {
+  test('the verdict uses the browser\'s URL and full text, not a stack\'s truncated rendering', () => {
+    const truncatedStackRead = '# url: https://httpbin.org/post\n{ "form": { "comments": "", [truncated]';
+    const pageState = { url: 'https://httpbin.org/post', text: '{\n  "args": {},\n  "form": {\n    "comments": "",\n    "custname": "Ada",\n    "custtel": ""\n  }\n}' };
+    expect(verifyEndState({ finalRead: truncatedStackRead, expected: { text: '"custname": "Ada"' } }).verdict).toBe('FAIL');
+    const v = verifyEndState({ pageState, expected: { text: '"custname": "Ada"', url: 'https://httpbin.org/post' } });
+    expect(v.verdict).toBe('PASS');
+    expect(v.evidence.finalUrl).toBe('https://httpbin.org/post');
+    expect(v.evidence.pageExcerpt).toMatch(/"custname": "Ada"/);
+    expect(v.evidence.pageTextChars).toBe(pageState.text.length);
+    expect(v.evidence.checks[0].excerpt).toMatch(/"custname": "ada"/);
+  });
+  test('browser text is compared as is (no stack-quoting undone)', () => {
+    expect(verifyEndState({ pageState: { url: 'https://a.test/', text: 'say \\"hi\\"' }, expected: { text: 'say "hi"' } }).verdict).toBe('FAIL');
+  });
+  test('Playwright browser_evaluate output is parsed (JSON string, possibly encoded twice)', async () => {
+    const { parseEvaluateResult } = await import('../harness/hosted/page-state.js');
+    const state = { url: 'https://httpbin.org/post', text: 'line 1\n"custname": "Ada"' };
+    const once = JSON.stringify(JSON.stringify(state));
+    expect(parseEvaluateResult(`### Result\n${once}\n\n### Ran Playwright code\n\`\`\`js\nawait page.evaluate()\n\`\`\``)).toEqual(state);
+    expect(parseEvaluateResult(`### Result\n${JSON.stringify(state)}\n`)).toEqual(state);
+    expect(() => parseEvaluateResult('### Page\n- Page URL: x')).toThrow(/no result/);
+  });
+  test('the Playwright read goes on the verification counter, never the run\'s', async () => {
+    const { readPlaywrightPageState } = await import('../harness/hosted/page-state.js');
+    const main = createCounter(), verification = createCounter();
+    let called;
+    const client = { callTool: async (name, args) => { called = { name, args }; return { content: [{ type: 'text', text: `### Result\n${JSON.stringify(JSON.stringify({ url: 'https://a.test/', text: 'ok' }))}` }] }; } };
+    expect(await readPlaywrightPageState(client, verification)).toEqual({ url: 'https://a.test/', text: 'ok' });
+    expect(called.name).toBe('browser_evaluate');
+    expect(called.args.function).toMatch(/location\.href/);
+    expect(called.args.function).toMatch(/document\.body\.innerText/);
+    expect(verification.getActions()).toHaveLength(1);
+    expect(main.getActions()).toHaveLength(0);
+  });
+  test('the Glazyr read picks a real page target, never about:blank or devtools', async () => {
+    const { pickPageTarget } = await import('../harness/hosted/page-state.js');
+    const t = pickPageTarget([
+      { type: 'page', url: 'about:blank', webSocketDebuggerUrl: 'ws://x/1' },
+      { type: 'other', url: 'https://httpbin.org/post', webSocketDebuggerUrl: 'ws://x/2' },
+      { type: 'page', url: 'devtools://devtools/x', webSocketDebuggerUrl: 'ws://x/3' },
+      { type: 'page', url: 'https://httpbin.org/post', webSocketDebuggerUrl: 'ws://x/4' },
+    ]);
+    expect(t.webSocketDebuggerUrl).toBe('ws://x/4');
+    expect(pickPageTarget([{ type: 'page', url: 'about:blank', webSocketDebuggerUrl: 'ws://x/1' }])).toBeNull();
+  });
+  test('the receipt\'s method field names page-state/v2, for every stack', () => {
+    const src = fs.readFileSync(new URL('../harness/hosted/run-task.js', import.meta.url), 'utf8');
+    expect(src).toMatch(/methodId: VERIFY_METHOD_ID, method: VERIFY_METHOD/);
+    expect(src).toMatch(/readPuppeteerPageState\(page\)/);
+    expect(src).toMatch(/readPlaywrightPageState\(client, verification\)/);
+    expect(src).toMatch(/readGlazyrPageState\(\)/);
+    expect(src).not.toMatch(/session\.read\(\)/);                     // the verdict never comes from the stack's read
+  });
+  test('the method constants', async () => {
+    const m = await import('../harness/hosted/page-state.js');
+    expect(m.VERIFY_METHOD_ID).toBe('page-state/v2');
+    expect(m.VERIFY_METHOD.startsWith('page-state/v2: ')).toBe(true);
+  });
+  test('hosted receipts label the method; old receipts read as v1 and not comparable', async () => {
+    const { verifierMethod } = await import('../app/public/render-hosted.js');
+    expect(verifierMethod({ methodId: 'page-state/v2', method: 'page-state/v2: ...' })).toMatch(/<code>page-state\/v2<\/code>/);
+    const old = verifierMethod({ method: 'deterministic comparison of a fresh read of the final page (taken by the harness, not the agent) with the expected end-state' });
+    expect(old).toMatch(/v1: the stack's own read/);
+    expect(old).toMatch(/not comparable with verdicts by method page-state\/v2/);
+  });
+});
+
+describe('start-up fixes from acceptance run 2', () => {
+  test('the MCP initialize request gets the connect timeout (not the SDK\'s 60 s default); tasks allow 180 s', () => {
+    const connect = fs.readFileSync(new URL('../harness/registry/connect.js', import.meta.url), 'utf8');
+    expect(connect).toMatch(/client\.connect\(transport, \{ timeout: connectTimeoutMs \}\)/);
+    const run = fs.readFileSync(new URL('../harness/hosted/run-task.js', import.meta.url), 'utf8');
+    expect(run).toMatch(/CONNECT_TIMEOUT_MS = 180_000/);
+    expect(run).toMatch(/connectTimeoutMs: CONNECT_TIMEOUT_MS/);
+  });
+  test('runner boxes use unlimited CPU credits', () => {
+    expect(fs.readFileSync(new URL('../infra/compute.yaml', import.meta.url), 'utf8')).toMatch(/CpuCredits: unlimited/);
+  });
+  test('the supervisor pre-reads the stacks\' files before it takes a job, bounded', () => {
+    const src = fs.readFileSync(new URL('../infra/box/supervisor.mjs', import.meta.url), 'utf8');
+    const main = src.slice(src.indexOf('async function main'));
+    expect(main.indexOf('prewarm();')).toBeGreaterThan(0);
+    expect(main.indexOf('prewarm();')).toBeLessThan(main.indexOf('ReceiveMessageCommand'));
+    expect(src).toMatch(/PREWARM_DIRS = \['\/opt\/mieruka', '\/home\/runner\/\.npm\/_npx', '\/var\/lib\/mieruka\/glazyr-home'\]/);
+    expect(src).toMatch(/timeout: PREWARM_TIMEOUT_MS/);
+  });
+});
+
 describe('key non-persistence on the box', () => {
   test('redact removes the key and any 12-character slice of it', () => {
     const s = `error: invalid x-api-key ${KEY} (prefix ${KEY.slice(6, 30)})`;

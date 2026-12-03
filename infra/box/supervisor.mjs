@@ -214,6 +214,24 @@ async function jobTask(job, cfg) {
   };
 }
 
+/**
+ * A box's disk is restored from its image snapshot lazily: the first read of each block is slow.
+ * Read the browser, Playwright MCP, Glazyr and app files once at boot, before taking a job, so a
+ * stack's start-up inside the job does not pay that first-read cost. Bounded; a timeout is logged.
+ */
+export const PREWARM_DIRS = ['/opt/mieruka', '/home/runner/.npm/_npx', '/var/lib/mieruka/glazyr-home'];
+export const PREWARM_TIMEOUT_MS = 300_000;
+function prewarm() {
+  const t0 = Date.now();
+  const dirs = PREWARM_DIRS.filter(d => fs.existsSync(d));
+  try {
+    execFileSync('sh', ['-c', 'find "$@" -type f -print0 | xargs -0 -r cat > /dev/null', 'prewarm', ...dirs], { stdio: 'ignore', timeout: PREWARM_TIMEOUT_MS });
+    log('prewarm: read', dirs.join(' '), 'in', Date.now() - t0, 'ms');
+  } catch (e) {
+    log('prewarm: stopped after', Date.now() - t0, 'ms:', e.code === 'ETIMEDOUT' ? `timeout ${PREWARM_TIMEOUT_MS} ms` : e.message);
+  }
+}
+
 // ── main ─────────────────────────────────────────────────────────────────────
 
 async function main() {
@@ -224,6 +242,8 @@ async function main() {
   const sqs = new SQSClient({ region: cfg.region });
   const s3 = new S3Client({ region: cfg.region });
   const put = (Key, body, ContentType = 'application/json') => s3.send(new PutObjectCommand({ Bucket: cfg.bucket, Key, Body: body, ContentType }));
+
+  prewarm();
 
   let msg = null;
   for (let i = 0; i < 3 && !msg; i++) {

@@ -16,8 +16,11 @@ import { createVerbSession } from '../registry/verbs.js';
 import { runTaskAgent, MAX_RESULT_CHARS } from './agent.js';
 import { verifyEndState } from './verify-task.js';
 import { redact } from './providers.js';
+import { VERIFY_METHOD, VERIFY_METHOD_ID, readGlazyrPageState, readPlaywrightPageState, readPuppeteerPageState } from './page-state.js';
 
 export const TASK_STACKS = ['playwright', 'glazyr', 'axtree'];
+// MCP connect, including the server's initialize answer (Playwright MCP's first start on a fresh box is slow)
+export const CONNECT_TIMEOUT_MS = 180_000;
 
 /** A counter the session records into, switchable to a second counter for the verification read. */
 export function switchableCounter(main) {
@@ -42,12 +45,13 @@ export async function runTask(job, apiKey) {
   const served = createCounter({ cap: job.caps.tokens * 2 });   // hard backstop; the agent stops at caps.tokens first
   const verification = createCounter({ cap: null });
   const sw = switchableCounter(served);
-  let agent = null, finalRead = '', setupError = null;
+  let agent = null, pageState = null, pageStateError = null, setupError = null;
 
-  const drive = async session => {
+  // readPageState: the verifier's read of the final page from the browser itself (page-state/v2), not the run's tokens
+  const drive = async (session, readPageState) => {
     agent = await runTaskAgent({ session, counter: sw, provider: job.provider, model: job.model, apiKey, goal: job.goal, startUrl: job.url, caps: job.caps });
-    sw.use(verification);                                        // the verifier's own read is not the run's tokens
-    try { finalRead = await session.read(); } catch (e) { finalRead = ''; agent.verifyReadError = e.message; }
+    sw.use(verification);
+    try { pageState = await readPageState(); } catch (e) { pageStateError = e.message; }
     sw.use(served);
   };
 
@@ -55,15 +59,17 @@ export async function runTask(job, apiKey) {
     if (!TASK_STACKS.includes(job.stack)) throw new Error(`stack ${job.stack} is not available for tasks (available: ${TASK_STACKS.join(', ')})`);
     if (job.stack === 'axtree') {
       const { runAxtreeSession } = await import('../adapters/axtree.js');
-      await runAxtreeSession({ counter: sw, run: drive });
+      await runAxtreeSession({ counter: sw, run: (session, { page }) => drive(session, () => readPuppeteerPageState(page)) });
     } else {
       const stack = getPresets().find(p => p.id === job.stack);
-      const client = await connectStack(stack, { connectTimeoutMs: 120_000, callTimeoutMs: 120_000 });
-      try { await drive(createVerbSession({ stack, client, counter: sw })); } finally { await client.close().catch(() => {}); }
+      const client = await connectStack(stack, { connectTimeoutMs: CONNECT_TIMEOUT_MS, callTimeoutMs: 120_000 });
+      const readPageState = job.stack === 'playwright' ? () => readPlaywrightPageState(client, verification) : () => readGlazyrPageState();
+      try { await drive(createVerbSession({ stack, client, counter: sw }), readPageState); } finally { await client.close().catch(() => {}); }
     }
   } catch (e) { setupError = e.message; }
 
-  const verdict = finalRead ? verifyEndState({ finalRead, expected: job.expected }) : { verdict: 'FAIL', reason: setupError ? `the run did not complete: ${setupError}` : 'the final page could not be read', evidence: { finalUrl: null, checks: [] } };
+  const verdict = pageState ? verifyEndState({ pageState, expected: job.expected })
+    : { verdict: 'FAIL', reason: setupError ? `the run did not complete: ${setupError}` : `the final page state could not be read from the browser${pageStateError ? `: ${pageStateError}` : ''}`, evidence: { finalUrl: null, checks: [] } };
   const stoppedBy = agent?.stoppedBy ?? null;
   const { tokensIn, tokensOut, tokensTotal } = served.getTotals();
   const result = {
@@ -76,7 +82,7 @@ export async function runTask(job, apiKey) {
     result,
     task: { url: job.url, goal: job.goal, expected: job.expected },
     agent: { provider: job.provider, model: job.model, turns: agent?.turns ?? 0, modelUsage: agent?.modelUsage ?? { input: 0, output: 0 }, claim: agent?.agentClaim ?? null, steps: agent?.steps ?? [], error: agent?.error ?? setupError ?? null, resultCharLimit: MAX_RESULT_CHARS },
-    verifier: { ...verdict, method: 'deterministic comparison of a fresh read of the final page (taken by the harness, not the agent) with the expected end-state', verificationReadTokens: verification.getTotals().tokensTotal },
+    verifier: { ...verdict, methodId: VERIFY_METHOD_ID, method: VERIFY_METHOD, verificationReadTokens: verification.getTotals().tokensTotal, ...(pageStateError ? { pageStateError } : {}) },
     stoppedBy,
   };
   return JSON.parse(redact(JSON.stringify(out), apiKey));

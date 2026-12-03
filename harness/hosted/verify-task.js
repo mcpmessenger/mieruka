@@ -1,9 +1,10 @@
 /**
  * verify-task.js — the independent verifier for visitor tasks.
  *
- * After the agent stops, the harness itself takes a fresh read of the final page through the same
- * stack (this read is recorded as verification, not counted in the run's served tokens), and this
- * deterministic check compares it with the visitor's expected end-state:
+ * After the agent stops, the harness reads the final page state from the browser itself (method
+ * page-state/v2, page-state.js; not counted in the run's served tokens). The older method v1 read the
+ * page through the stack; its verdicts are not comparable with v2's. This deterministic check
+ * compares the state with the visitor's expected end-state:
  *   expected.text  must appear in the final page text (case-insensitive, whitespace collapsed)
  *   expected.url   the final URL must equal it, or start with it (query and fragment ignored when
  *                  the expectation has none)
@@ -32,22 +33,30 @@ function urlMatches(actual, expected) {
   return a.href.startsWith(e.href);
 }
 
+export const PAGE_EXCERPT_CHARS = 600;
+
 /**
- * @param {{ finalRead: string, expected: { text?: string, url?: string } }} p
+ * Give either `pageState` (method page-state/v2: URL and visible text read from the browser itself,
+ * see page-state.js) or `finalRead` (v1: a read through the stack, URL from its header).
+ * @param {{ pageState?: { url: string, text: string }, finalRead?: string, expected: { text?: string, url?: string } }} p
  * @returns {{ verdict: 'PASS'|'FAIL', reason: string, evidence: object }}
  */
-export function verifyEndState({ finalRead, expected }) {
-  const finalUrl = urlFromRead(finalRead);
+export function verifyEndState({ pageState, finalRead, expected }) {
+  const v2 = !!pageState;
+  const finalUrl = v2 ? pageState.url : urlFromRead(finalRead);
+  const pageText = v2 ? String(pageState.text ?? '') : String(finalRead ?? '');
+  const n = v2 ? (s => String(s ?? '').replace(/\s+/g, ' ').trim().toLowerCase()) : norm;   // browser text is unquoted: no unescaping
   const checks = [];
   if (expected?.text) {
-    const hay = norm(finalRead), needle = norm(expected.text);
+    const hay = n(pageText), needle = n(expected.text);
     const i = needle ? hay.indexOf(needle) : -1;
     checks.push({ kind: 'text', expected: expected.text, found: i >= 0, excerpt: i >= 0 ? hay.slice(Math.max(0, i - 80), i + needle.length + 80) : null });
   }
   if (expected?.url) checks.push({ kind: 'url', expected: expected.url, actual: finalUrl, found: urlMatches(finalUrl, expected.url) });
-  if (!checks.length) return { verdict: 'FAIL', reason: 'no expected end-state was given', evidence: { finalUrl, checks } };
+  const extra = v2 ? { pageTextChars: pageText.length, pageExcerpt: pageText.replace(/\s+/g, ' ').trim().slice(0, PAGE_EXCERPT_CHARS) } : { finalReadChars: pageText.length };
+  if (!checks.length) return { verdict: 'FAIL', reason: 'no expected end-state was given', evidence: { finalUrl, checks, ...extra } };
   const ok = checks.every(c => c.found);
   const reason = ok ? 'the final page shows the expected end-state'
     : checks.filter(c => !c.found).map(c => c.kind === 'text' ? `the final page does not contain "${c.expected}"` : `the final URL is ${c.actual ?? 'unknown'}, expected ${c.expected}`).join('; ');
-  return { verdict: ok ? 'PASS' : 'FAIL', reason, evidence: { finalUrl, checks, finalReadChars: String(finalRead ?? '').length } };
+  return { verdict: ok ? 'PASS' : 'FAIL', reason, evidence: { finalUrl, checks, ...extra } };
 }

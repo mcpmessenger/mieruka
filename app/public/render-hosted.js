@@ -29,6 +29,12 @@ function callsTable(result) {
   }</tbody><tfoot><tr class="totals-row"><td colspan="2"><strong>Served tokens</strong></td><td class="num">${fmt(result.tokensIn)}</td><td class="num">${fmt(result.tokensOut)}</td><td class="num"><strong>${fmt(result.tokensTotal)}</strong></td><td></td></tr></tfoot></table></div>`;
 }
 
+/** The verification method, named. Receipts from before page-state/v2 carry no methodId: they are v1. */
+export function verifierMethod(v) {
+  if (v.methodId) return `<p class="note"><strong>Method:</strong> <code>${esc(v.methodId)}</code> — ${esc(v.method ?? '')}</p>`;
+  return `<p class="note"><strong>Method:</strong> <code>v1: the stack's own read</code> — ${esc(v.method ?? '')}. This verdict is not comparable with verdicts by method page-state/v2, which read the final page from the browser itself.</p>`;
+}
+
 export function renderHostedReceipt(rec, id) {
   const r = rec.receipt;
   const s = r?.stacks?.[0];
@@ -61,7 +67,7 @@ export function renderHostedReceipt(rec, id) {
       <td>${s.status === 'INVALID' ? '<span class="fail">INVALID</span>' : s.success ? '<span class="pass">PASS</span>' : '<span class="fail">FAIL</span>'}</td></tr>
       ${s.invalidReason ? `<tr><td colspan="4"><span class="cell-sub">Not scored: ${esc(s.invalidReason)}</span></td></tr>` : ''}</tbody></table></div>` : ''}
     ${task}
-    ${v ? `<h2>Verifier</h2><p>${verdict} — ${esc(v.reason)}</p><p class="note">${esc(v.method ?? '')}</p>${evidence}` : ''}
+    ${v ? `<h2>Verifier</h2><p>${verdict} — ${esc(v.reason)}</p>${verifierMethod(v)}${evidence}${v.evidence?.pageExcerpt ? `<p class="note">Final page text (start, from the browser): <span class="cell-sub">${esc(v.evidence.pageExcerpt)}</span></p>` : ''}` : ''}
     ${agent}
     <h2>Calls</h2>
     ${callsTable(result)}

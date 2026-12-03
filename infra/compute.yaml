@@ -71,7 +71,7 @@ Resources:
       LaunchTemplateData:
         ImageId: !Ref RunnerImageId
         InstanceType: !Ref RunnerInstanceType
-        CreditSpecification: { CpuCredits: standard }      # no burst surcharges
+        CreditSpecification: { CpuCredits: unlimited }     # a fresh box starts with ~0 credits; standard throttled start-up to 10% CPU (acceptance run 2). Surplus credits are billed, boxes live minutes
         IamInstanceProfile: { Arn: !GetAtt RunnerInstanceProfile.Arn }
         InstanceInitiatedShutdownBehavior: terminate        # the box powers off when done; this destroys it
         SecurityGroupIds: [!ImportValue mieruka-RunnerSecurityGroupId]

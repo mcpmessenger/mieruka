@@ -60,7 +60,8 @@ export async function connectStack(stack, opts = {}) {
   let timer;
   try {
     await Promise.race([
-      client.connect(transport),
+      // the SDK's initialize request has its own timeout (60 s by default); give it ours
+      client.connect(transport, { timeout: connectTimeoutMs }),
       new Promise((_, rej) => { timer = setTimeout(() => rej(new ConnectError(`timed out after ${connectTimeoutMs} ms connecting to ${stack.transport === 'http' ? stack.url : stack.command}`)), connectTimeoutMs); }),
     ]);
   } catch (e) {
