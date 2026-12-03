@@ -1,0 +1,189 @@
+{
+  "editionId": "2026-12-03-hosted-3",
+  "date": "2026-12-03",
+  "hosted": true,
+  "disclosure": "Hosted runs load first-party resources only; cross-host subresources are blocked by egress policy.",
+  "caps": {
+    "wallClockMs": 900000,
+    "tokens": 5000000
+  },
+  "image": {
+    "builtAt": "2026-12-03T22:33:24Z",
+    "gitCommit": "660728bf28bb57478db88879c3da409986452aaf",
+    "imageId": "ami-0e2a84828067dbb2b"
+  },
+  "versions": {
+    "node": "v24.23.0",
+    "ubuntu": "24.04.5 LTS (Noble Numbat)",
+    "glazyr": {
+      "package": "@glazyr/mcp",
+      "version": "0.3.5",
+      "browserBundle": "0.3.0",
+      "browserBundleSha256": "61563ece395351be04435e1ab4e16fccdc0327c2dc30e293076b3b121f4575ee",
+      "headlessShellSha256": "71a074930239907205246f09d6df2e2cd2c378ea6ad56c50d7622042477c0fd8"
+    },
+    "playwrightMcp": {
+      "package": "@playwright/mcp",
+      "version": "0.0.86",
+      "playwright": "1.66.0-alpha-2026-11-18",
+      "browser": "chromium-1255"
+    },
+    "rawCdp": {
+      "driver": "puppeteer-core (harness)",
+      "browser": "chromium-1255"
+    },
+    "axtree": {
+      "adapter": "harness/adapters/axtree.js",
+      "perceptionFormat": "axtree/v4",
+      "browser": "chromium-1255"
+    }
+  },
+  "generatedAt": "2026-12-03T23:28:30.040Z",
+  "runs": [
+    {
+      "scenarioId": "s1",
+      "stack": "glazyr",
+      "engine": "legacy",
+      "status": "done",
+      "tokensTotal": 876,
+      "latencyMs": 22403,
+      "success": true,
+      "receiptId": "248fa8bb-b798-49e3-93dc-0a469a50e061"
+    },
+    {
+      "scenarioId": "s1",
+      "stack": "playwright",
+      "engine": "legacy",
+      "status": "done",
+      "tokensTotal": 1951,
+      "latencyMs": 97891,
+      "success": true,
+      "receiptId": "7f2a73eb-8a1f-4ab3-9160-1e7d00d2c502"
+    },
+    {
+      "scenarioId": "s1",
+      "stack": "cdp",
+      "engine": "legacy",
+      "status": "done",
+      "tokensTotal": 9318,
+      "latencyMs": 8147,
+      "success": true,
+      "receiptId": "8ec88204-6ba3-44f0-a061-e89f05699ee5"
+    },
+    {
+      "scenarioId": "s2",
+      "stack": "glazyr",
+      "engine": "legacy",
+      "status": "done",
+      "tokensTotal": 43642,
+      "latencyMs": 46877,
+      "success": true,
+      "receiptId": "b1101f0d-6b75-4b1f-b46e-8f859d95dd25"
+    },
+    {
+      "scenarioId": "s2",
+      "stack": "playwright",
+      "engine": "legacy",
+      "status": "done",
+      "tokensTotal": 294979,
+      "latencyMs": 104837,
+      "success": true,
+      "receiptId": "fd507d9c-3a40-4a4e-878d-bcbdc8c3a77c"
+    },
+    {
+      "scenarioId": "s2",
+      "stack": "cdp",
+      "engine": "legacy",
+      "status": "done",
+      "tokensTotal": 3657995,
+      "latencyMs": 17140,
+      "success": true,
+      "receiptId": "e0b3eaac-0bc4-4bb6-b15f-3638b466d3f9"
+    },
+    {
+      "scenarioId": "s3",
+      "stack": "glazyr",
+      "engine": "legacy",
+      "status": "done",
+      "tokensTotal": 687,
+      "latencyMs": 643,
+      "success": false,
+      "receiptId": "f3b21ebb-2b92-449f-bbb8-9a6cc8559cd7",
+      "note": "Launcher kill not confirmed before resume (no kill record)"
+    },
+    {
+      "scenarioId": "s3",
+      "stack": "playwright",
+      "engine": "legacy",
+      "status": "done",
+      "tokensTotal": 1553,
+      "latencyMs": 73226,
+      "success": true,
+      "receiptId": "30775cdc-a904-46e4-9486-36ec52c9ed75"
+    },
+    {
+      "scenarioId": "s3",
+      "stack": "cdp",
+      "engine": "legacy",
+      "status": "done",
+      "tokensTotal": 9284,
+      "latencyMs": 5991,
+      "success": true,
+      "receiptId": "b186f9b1-e566-4675-a4e7-1bb6f5635787"
+    },
+    {
+      "scenarioId": "s4",
+      "stack": "glazyr",
+      "engine": "legacy",
+      "status": "done",
+      "tokensTotal": 2304,
+      "latencyMs": 11883,
+      "success": true,
+      "receiptId": "79021c85-ccf0-41fc-8077-3bea002d1da1"
+    },
+    {
+      "scenarioId": "s4",
+      "stack": "playwright",
+      "engine": "legacy",
+      "status": "done",
+      "tokensTotal": 13368,
+      "latencyMs": 76470,
+      "success": true,
+      "receiptId": "84cd1357-353b-4a35-9c7e-82c429e3261b"
+    },
+    {
+      "scenarioId": "s4",
+      "stack": "cdp",
+      "engine": "legacy",
+      "status": "done",
+      "tokensTotal": 248437,
+      "latencyMs": 7722,
+      "success": true,
+      "receiptId": "137504de-09d8-4707-8f42-4a6724d6a8df"
+    },
+    {
+      "scenarioId": "s1",
+      "stack": "axtree",
+      "engine": "axtree",
+      "status": "done",
+      "tokensTotal": 1820,
+      "latencyMs": 21644,
+      "success": true,
+      "receiptId": "8dd83dc9-0eb2-4b9c-a5f2-e1f96a6f186b"
+    },
+    {
+      "scenarioId": "s4",
+      "stack": "axtree",
+      "engine": "axtree",
+      "status": "done",
+      "tokensTotal": 21746,
+      "latencyMs": 24752,
+      "success": true,
+      "receiptId": "f755a6d9-efa4-4f5f-bdb1-57b1b84c5d4d"
+    }
+  ],
+  "notes": [
+    "Operator launches on runner boxes, one stack per box: the scripted scenarios S1-S4 on Glazyr MCP, Playwright MCP and raw CDP, and the AX Tree baseline on S1 and S4.",
+    "Hosted numbers are not the committed fixture numbers (local runs, Glazyr 0.3.3) and are not compared with them."
+  ]
+}
