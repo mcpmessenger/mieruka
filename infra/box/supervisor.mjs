@@ -164,7 +164,12 @@ async function jobEdition(job, cfg) {
       try {
         const { loadResults, computeReceipt, loadConfig } = await import(`${APP}/harness/reporter.js`);
         results = loadResults(runId);
-        receipt = computeReceipt(results, loadConfig());
+        // one stack per box: reporter's computeReceipt needs all three stacks, so a single-stack run
+        // gets the registry's receipt (the one hosted tasks use), same token and success fields
+        if (job.stack) {
+          const { computeReceiptFor } = await import(`${APP}/harness/registry/receipt.js`);
+          receipt = computeReceiptFor(results, loadConfig());
+        } else receipt = computeReceipt(results, loadConfig());
       } catch (e) { runError = runError ? `${runError} (then: ${e.message})` : e.message; }
     }
   }

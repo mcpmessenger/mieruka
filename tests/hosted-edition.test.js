@@ -79,12 +79,23 @@ test('the supervisor runs one legacy stack per box, sets the start-up allowance,
   expect(src).toMatch(/EDITION_CONNECT_TIMEOUT_MS = 180_000/);
   expect(ed).not.toMatch(/results = loadResults\(runId\);\n\s*receipt = computeReceipt\(results, loadConfig\(\)\);\n\s*\}\n\s*\}/);   // loadResults no longer throws out of the job
   expect(ed).toMatch(/error: runError/);
+  expect(ed).toMatch(/if \(job\.stack\) \{\n\s*const \{ computeReceiptFor \} = await import\(`\$\{APP\}\/harness\/registry\/receipt\.js`\);\n\s*receipt = computeReceiptFor\(results, loadConfig\(\)\);/);
   expect(ed).toMatch(/stderrTail: stderr\.slice/);
   // the helper that pulls the harness's own error line
   const fnSrc = src.slice(src.indexOf('export function harnessError'), src.indexOf('async function jobEdition'));
   const harnessError = new Function(`${fnSrc.replace('export ', '')}; return harnessError;`)();
   expect(harnessError('RUN_ID=x', 'Harness error: McpError: MCP error -32001: Request timed out\n    at ...')).toBe('harness error: McpError: MCP error -32001: Request timed out');
   expect(harnessError('', '')).toBeNull();
+});
+
+test('a single-stack scripted result gets a receipt from computeReceiptFor (reporter\'s computeReceipt refuses it)', async () => {
+  const { computeReceiptFor } = await import('../harness/registry/receipt.js');
+  const { computeReceipt, loadConfig } = await import('../harness/reporter.js');
+  const one = [{ runId: 'r1', scenarioId: 's1', stack: 'glazyr', model: 'claude-3-5-sonnet-20241022', tokensIn: 100, tokensOut: 776, tokensTotal: 876, actions: [{ seq: 1, tool: 'glazyr_navigate', tokensIn: 100, tokensOut: 776, durationMs: 5 }], success: true, latencyMs: 24063 }];
+  expect(() => computeReceipt(one, loadConfig())).toThrow(/exactly 3 results/);
+  const r = computeReceiptFor(one, loadConfig());
+  expect(r.stacks).toHaveLength(1);
+  expect(r.stacks[0]).toMatchObject({ stack: 'glazyr', tokensTotal: 876, success: true, latencyMs: 24063 });
 });
 
 test('the committed state builds with or without editions, and the fixture hash holds', () => {
