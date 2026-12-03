@@ -135,12 +135,22 @@ describe('no run capability exists in the public build', () => {
     for (const f of files) expect(['.html', '.css']).toContain(path.extname(f));
     expect(files.some(f => /(^|[\\/])api([\\/]|$)/.test(f))).toBe(false);
   });
-  test('no page contains a form, a script, an input, or a reference to a run, registration or key endpoint', () => {
-    for (const f of walk(out).filter(x => x.endsWith('.html'))) {
+  test('only the Run a task page takes input; no other page has a form, a script or an API reference', () => {
+    for (const f of walk(out).filter(x => x.endsWith('.html') && x !== 'run.html')) {
       const html = fs.readFileSync(path.join(out, f), 'utf8');
       expect(html).not.toMatch(/<form|<script|<input|<button|<textarea|<select/i);
       expect(html).not.toMatch(/\/api\/|fetch\(|XMLHttpRequest|api[_-]?key|authorization/i);
     }
+  });
+  test('the Run a task page posts only to /api/jobs and takes the key as a password field it clears', () => {
+    const html = read(out, 'run.html');
+    expect((html.match(/<form/g) || []).length).toBe(1);
+    expect((html.match(/<script/g) || []).length).toBe(1);
+    const apiRefs = [...html.matchAll(/['"](\/api\/[^'"]*)['"]/g)].map(m => m[1]);
+    expect([...new Set(apiRefs)]).toEqual(['/api/jobs']);
+    expect(html).toMatch(/id="key" type="password"/);
+    expect(html).toMatch(/getElementById\('key'\)\.value = ''/);
+    expect(html).not.toMatch(/localStorage|sessionStorage|document\.cookie/);
   });
   test('the public modules import no server, process or network code and never write state', () => {
     for (const f of ['data.js', 'render.js', 'serve.js', 'build.js']) {
@@ -157,27 +167,41 @@ describe('no run capability exists in the public build', () => {
     for (const k of ['functions', 'routes', 'rewrites', 'redirects', 'crons', 'outputDirectory']) expect(v).not.toHaveProperty(k);
     expect(fs.existsSync(path.join(ROOT, 'api'))).toBe(false);
   });
-  test('deployed route table: write methods 405 before files, files, then 404 for everything else', () => {
+  test('deployed route table: POST /api/jobs is the only write; other write methods 405; files; hosted receipts; 404', () => {
     const { routes, overrides } = vercelConfig(result.files);
-    const methodRoute = routes.findIndex(r => r.methods);
+    const post = routes.findIndex(r => r.dest === '/api/proxy');
+    const status = routes.findIndex(r => r.dest === '/api/proxy?id=$1');
+    const methodRoute = routes.findIndex(r => r.status === 405);
     const fsRoute = routes.findIndex(r => r.handle === 'filesystem');
-    expect(methodRoute).toBeGreaterThanOrEqual(0);
-    expect(methodRoute).toBeLessThan(fsRoute);
+    expect(routes[post]).toEqual({ src: '^/api/jobs$', methods: ['POST'], dest: '/api/proxy' });
+    expect(routes[status].methods).toEqual(['GET', 'HEAD']);
+    expect(post).toBeLessThan(methodRoute);
+    expect(status).toBeLessThan(methodRoute);
     expect(routes[methodRoute]).toMatchObject({ src: '/(.*)', status: 405 });
     for (const m of ['POST', 'PUT', 'PATCH', 'DELETE']) expect(routes[methodRoute].methods).toContain(m);
     expect(routes[methodRoute].methods).not.toContain('GET');
+    // every route with a method list is either a GET/HEAD read or the one POST /api/jobs
+    for (const r of routes.filter(x => x.methods && x.status !== 405)) expect(r.methods.every(m => ['GET', 'HEAD'].includes(m)) || r.dest === '/api/proxy').toBe(true);
+    const hosted = routes.findIndex(r => r.dest === '/hosted?id=$1');
+    expect(hosted).toBeGreaterThan(fsRoute);                     // committed receipts (files) win
     expect(routes.at(-1)).toEqual({ src: '/(.*)', status: 404, dest: '/404' });
-    expect(fsRoute).toBe(routes.length - 2);
-    expect(routes.some(r => r.dest && /^https?:/.test(r.dest))).toBe(false);   // no proxy to anything
+    expect(routes.some(r => r.dest && /^https?:/.test(r.dest))).toBe(false);
     expect(overrides['dashboard.html']).toEqual({ path: 'dashboard', contentType: 'text/html; charset=utf-8' });
     for (const f of result.files.filter(x => x.startsWith('receipts/'))) expect(overrides[f].path).toBe(f.slice(0, -5));
   });
-  test('the .vercel/output directory holds only static files and the route config, no functions', () => {
+  test('the .vercel/output directory holds static files, the route config and exactly two functions', () => {
     const dir = path.join(tmp('mieruka-vercel-'), 'output');
     writeVercelOutput({ outDir: out, files: result.files, vercelDir: dir });
-    expect(fs.existsSync(path.join(dir, 'functions'))).toBe(false);
     expect(JSON.parse(fs.readFileSync(path.join(dir, 'config.json'), 'utf8')).version).toBe(3);
     for (const f of walk(path.join(dir, 'static'))) expect(['.html', '.css']).toContain(path.extname(f));
+    const fns = walk(path.join(dir, 'functions')).map(f => f.split(path.sep)).filter(p => p.at(-1) === '.vc-config.json').map(p => p.slice(0, -1).join('/'));
+    expect(fns.sort()).toEqual(['api/proxy.func', 'hosted.func']);
+    const proxy = fs.readFileSync(path.join(dir, 'functions', 'api', 'proxy.func', 'index.mjs'), 'utf8');
+    expect([...proxy.matchAll(/fetch\(`\$\{API\}(\/[^`]*)`/g)].map(m => m[1])).toEqual(['/jobs', '/jobs/${id}']);
+    expect(proxy).not.toMatch(/console\.log|writeFile/);
+    const hosted = fs.readFileSync(path.join(dir, 'functions', 'hosted.func', 'index.mjs'), 'utf8');
+    expect(hosted).toMatch(/req\.method !== 'GET' && req\.method !== 'HEAD'/);
+    expect(hosted).not.toMatch(/method: 'POST'|writeFile/);
   });
   test('the build refuses to write into the state directory or a non-empty foreign directory', () => {
     expect(() => build({ stateDir: STATE, outDir: path.join(STATE, 'out') })).toThrow(/inside the state directory/);

@@ -11,13 +11,16 @@
  * Job kinds in this version:
  *   smoke    egress self-test (allowed host reachable; anything else, DNS and metadata refused)
  *   edition  one fresh-edition run: { scenarioId, engine: "legacy" (glazyr+playwright+cdp) | "axtree" }
- * Visitor tasks are added with the job intake.
+ *   task     a visitor task on one built-in stack: { stack, url, goal, expected, provider, model,
+ *            keyCiphertext } — the model key is decrypted with KMS (bound to this job id) into memory,
+ *            piped to the task runner on stdin, and never written to disk, a log or a record.
  */
 import { spawn, execFileSync } from 'child_process';
 import fs from 'fs';
 import path from 'path';
 import { SQSClient, ReceiveMessageCommand, DeleteMessageCommand } from '@aws-sdk/client-sqs';
 import { S3Client, PutObjectCommand } from '@aws-sdk/client-s3';
+import { KMSClient, DecryptCommand } from '@aws-sdk/client-kms';
 import { egressRuleset, hostsLines } from './egress.js';
 
 const APP = '/opt/mieruka/app';
@@ -29,6 +32,7 @@ const EDITION_HOSTS = { s1: ['httpbin.org'], s2: ['en.wikipedia.org'], s3: ['htt
 const CAPS = {
   smoke:   { wallClockMs: 3 * 60_000 },
   edition: { wallClockMs: 15 * 60_000, tokens: 5_000_000 },   // operator ceiling (raw CDP S2 alone is ~3.6M)
+  task:    { wallClockMs: 10 * 60_000, tokens: 200_000, maxTurns: 40 },   // visitor caps
 };
 
 const logLines = [];
@@ -74,7 +78,7 @@ function installEgress(allow, cfg) {
 }
 
 /** Run a command as the runner user under a wall-clock cap. Resolves { code, stdout, stderr, killedBy }. */
-function runAsRunner(args, { timeoutMs, env = {} }) {
+function runAsRunner(args, { timeoutMs, env = {}, input = null }) {
   const { uid, gid } = runnerIds();
   return new Promise(resolve => {
     const child = spawn(args[0], args.slice(1), {
@@ -86,9 +90,10 @@ function runAsRunner(args, { timeoutMs, env = {} }) {
         npm_config_offline: 'true', npm_config_update_notifier: 'false', NO_UPDATE_NOTIFIER: '1',
         ...env,
       },
-      stdio: ['ignore', 'pipe', 'pipe'],
+      stdio: [input ? 'pipe' : 'ignore', 'pipe', 'pipe'],
       detached: true,          // own process group, so a cap kills the whole tree (browsers, MCP servers)
     });
+    if (input) { child.stdin.end(input); }
     let stdout = '', stderr = '', killedBy = null;
     child.stdout.on('data', d => { stdout += d; process.stdout.write(d); });
     child.stderr.on('data', d => { stderr += d; process.stderr.write(d); });
@@ -151,6 +156,48 @@ async function jobEdition(job, cfg) {
   return { status, stoppedBy: killedBy, runId, receipt, results: (results ?? []).map(({ _scenarioContext, ...r }) => r), egress, stderrTail: stderr.slice(-2000) };
 }
 
+async function jobTask(job, cfg) {
+  const { checkTarget } = await import(`${APP}/harness/hosted/targets.js`);
+  const { MODEL_API_HOSTS, redact } = await import(`${APP}/harness/hosted/providers.js`);
+  const cap = CAPS.task;
+  let target;
+  try { target = await checkTarget(job.url); }
+  catch (e) { return { status: 'invalid', error: `refused on the box before the run: ${e.reason ?? e.message}` }; }
+  const modelHost = MODEL_API_HOSTS[job.provider];
+  if (!modelHost) throw new Error(`unknown provider ${job.provider}`);
+  const allow = await resolveAllowed([...new Set([target.host, modelHost])]);
+  const egress = installEgress(allow, cfg);
+
+  // the key: KMS-decrypted into memory, bound to this job id by the encryption context
+  const kms = new KMSClient({ region: cfg.region });
+  const dec = await kms.send(new DecryptCommand({ CiphertextBlob: Buffer.from(job.keyCiphertext, 'base64'), EncryptionContext: { purpose: 'mieruka-visitor-key', jobId: job.jobId } }));
+  const keyBuf = Buffer.from(dec.Plaintext);
+  dec.Plaintext.fill(0);
+  const key = keyBuf.toString('utf8');
+
+  const { uid, gid } = runnerIds();
+  const jobFile = `/tmp/mieruka-task-${job.jobId}.json`, outFile = `/tmp/mieruka-task-${job.jobId}.out.json`;
+  const spec = { jobId: job.jobId, stack: job.stack, url: job.url, goal: job.goal, expected: job.expected, provider: job.provider, model: job.model, caps: { tokens: cap.tokens, wallClockMs: cap.wallClockMs, maxTurns: cap.maxTurns } };
+  fs.writeFileSync(jobFile, JSON.stringify(spec)); fs.chownSync(jobFile, uid, gid);
+  fs.writeFileSync(outFile, ''); fs.chownSync(outFile, uid, gid);
+  const r = await runAsRunner(['node', 'harness/hosted/run-task.js', jobFile, outFile], { timeoutMs: cap.wallClockMs + 90_000, input: keyBuf });
+  keyBuf.fill(0);
+  const doc = JSON.parse(redact(fs.readFileSync(outFile, 'utf8') || '{}', key));
+  fs.rmSync(jobFile, { force: true }); fs.rmSync(outFile, { force: true });
+  const stderrTail = redact(r.stderr, key).slice(-2000);
+  if (!doc.result) return { status: r.killedBy ? 'stopped' : 'failed', stoppedBy: r.killedBy, error: doc.error ?? 'the task runner produced no result', egress, stderrTail };
+  const { computeReceiptFor } = await import(`${APP}/harness/registry/receipt.js`);
+  const { loadConfig } = await import(`${APP}/harness/reporter.js`);
+  const config = loadConfig();
+  const receipt = computeReceiptFor([doc.result], config);
+  const stoppedBy = r.killedBy ?? doc.stoppedBy ?? null;
+  return {
+    status: stoppedBy ? 'stopped' : 'done', stoppedBy, runId: job.jobId, receipt, results: [doc.result],
+    task: doc.task, agent: doc.agent, verifier: doc.verifier, egress, stderrTail,
+    costNote: config.modelRate?.[job.model] === undefined ? `estimatedCostUSD uses harness/config.json rates; none is configured for ${job.model}, so it reads 0` : null,
+  };
+}
+
 // ── main ─────────────────────────────────────────────────────────────────────
 
 async function main() {
@@ -178,13 +225,13 @@ async function main() {
   const cap = CAPS[job.kind];
   try {
     if (!cap) throw new Error(`unknown job kind ${job.kind}`);
-    outcome = job.kind === 'smoke' ? await jobSmoke(job, cfg) : await jobEdition(job, cfg);
+    outcome = job.kind === 'smoke' ? await jobSmoke(job, cfg) : job.kind === 'task' ? await jobTask(job, cfg) : await jobEdition(job, cfg);
   } catch (e) {
     outcome = { status: e.refused ? 'invalid' : 'failed', error: e.message };
     log('job error:', e.message);
   }
   const record = {
-    recordVersion: 1, jobId: job.jobId, kind: job.kind, edition: job.edition ?? null, scenarioId: job.scenarioId ?? null, engine: job.engine ?? null,
+    recordVersion: 1, jobId: job.jobId, kind: job.kind, edition: job.edition ?? null, scenarioId: job.scenarioId ?? (job.kind === 'task' ? 'task' : null), engine: job.engine ?? null, stack: job.stack ?? null,
     hosted: true, disclosure: DISCLOSURE, versions: MANIFEST.versions, image: { builtAt: MANIFEST.builtAt, gitCommit: MANIFEST.gitCommit, imageId: box.imageId },
     caps: cap ?? null, box, startedAt, finishedAt: new Date().toISOString(), ...outcome,
   };

@@ -45,17 +45,18 @@ pre.json { background: var(--surface); border: 1px solid var(--border); border-r
 .receipt-table code { white-space: nowrap; }
 `;
 
-const NAV = [['/', 'Home', 'home'], ['/dashboard', 'Dashboard', 'dashboard'], ['/receipts', 'Receipts', 'receipts']];
+const NAV = [['/', 'Home', 'home'], ['/dashboard', 'Dashboard', 'dashboard'], ['/receipts', 'Receipts', 'receipts'], ['/hosted', 'Hosted runs', 'hosted'], ['/run', 'Run a task', 'run']];
 
 function provenance(data) {
+  if (!data.sources?.length) return `<footer class="provenance"><p>Hosted run record, read from the run store. Hosted runs are a separate dataset from the committed results.</p></footer>`;
   const files = data.sources.map(s => `<code>${esc(s.file)}</code> <code>${esc(s.sha256.slice(0, 12))}</code>`).join(' &middot; ');
   return `<footer class="provenance">
-    <p>Read-only public build. It shows committed results only: it cannot start a run, register a stack or accept a key.</p>
+    <p>This page shows committed results, which are read-only. Hosted runs are started only from <a href="/run">Run a task</a>; nothing else on the site accepts input.</p>
     <p>Data (file, first 12 characters of SHA-256): ${files}</p>
   </footer>`;
 }
 
-function layout(title, body, active, data) {
+export function layout(title, body, active, data) {
   const nav = NAV.map(([href, label, id]) => `<a href="${href}"${id === active ? ' class="active"' : ''}>${label}</a>`).join('\n    ');
   return `<!DOCTYPE html>
 <html lang="en">

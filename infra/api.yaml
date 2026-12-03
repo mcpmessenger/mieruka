@@ -1,0 +1,99 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >-
+  Mieruka Online, Phase 1 job intake: a Lambda behind a public function URL (the Vercel site proxies to
+  it). It validates tasks, refuses private targets before launch, encrypts the visitor's model key with
+  KMS bound to the job id, queues one job per stack, applies the per-visitor daily run cap and serves
+  hosted receipts. Tagged Project=mieruka.
+
+Parameters:
+  CodeBucket: { Type: String }
+  CodeKey: { Type: String }
+  IpSalt: { Type: String, NoEcho: true }
+  ProxySecretSha256: { Type: String }
+  OperatorTokenSha256: { Type: String }
+  DailyRunCap: { Type: Number, Default: 5 }
+
+Resources:
+  ApiRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: mieruka-api
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement: [{ Effect: Allow, Principal: { Service: lambda.amazonaws.com }, Action: 'sts:AssumeRole' }]
+      ManagedPolicyArns: ['arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole']
+      Policies:
+        - PolicyName: intake
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: 'kms:Encrypt'
+                Resource: !ImportValue mieruka-VisitorKeyKmsKeyArn
+                Condition: { StringEquals: { 'kms:EncryptionContext:purpose': mieruka-visitor-key } }
+              - { Effect: Allow, Action: 'sqs:SendMessage', Resource: !ImportValue mieruka-JobQueueArn }
+              - Effect: Allow
+                Action: ['s3:GetObject', 's3:PutObject']
+                Resource:
+                  - !Sub
+                    - 'arn:aws:s3:::${B}/receipts/*'
+                    - { B: !ImportValue mieruka-RunBucketName }
+                  - !Sub
+                    - 'arn:aws:s3:::${B}/jobs/*'
+                    - { B: !ImportValue mieruka-RunBucketName }
+              - Effect: Allow
+                Action: 's3:ListBucket'
+                Resource: !Sub
+                  - 'arn:aws:s3:::${B}'
+                  - { B: !ImportValue mieruka-RunBucketName }
+                Condition: { StringLike: { 's3:prefix': ['receipts/*'] } }
+              - Effect: Allow
+                Action: 'dynamodb:UpdateItem'
+                Resource: !Sub
+                  - 'arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${T}'
+                  - { T: !ImportValue mieruka-QuotaTableName }
+              - Effect: Allow
+                Action: 'lambda:InvokeFunction'
+                Resource: !Sub
+                  - 'arn:aws:lambda:${AWS::Region}:${AWS::AccountId}:function:${F}'
+                  - { F: !ImportValue mieruka-DispatcherFunctionName }
+
+  ApiFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: mieruka-api
+      Description: Mieruka hosted job intake and receipt reads
+      Runtime: nodejs22.x
+      Handler: infra/api/index.handler
+      Role: !GetAtt ApiRole.Arn
+      Timeout: 20
+      MemorySize: 256
+      ReservedConcurrentExecutions: 5
+      Code: { S3Bucket: !Ref CodeBucket, S3Key: !Ref CodeKey }
+      Environment:
+        Variables:
+          QUEUE_URL: !ImportValue mieruka-JobQueueUrl
+          BUCKET: !ImportValue mieruka-RunBucketName
+          KMS_KEY_ARN: !ImportValue mieruka-VisitorKeyKmsKeyArn
+          TABLE: !ImportValue mieruka-QuotaTableName
+          DISPATCHER_NAME: !ImportValue mieruka-DispatcherFunctionName
+          DAILY_CAP: !Ref DailyRunCap
+          IP_SALT: !Ref IpSalt
+          PROXY_SECRET_SHA256: !Ref ProxySecretSha256
+          OPERATOR_TOKEN_SHA256: !Ref OperatorTokenSha256
+      Tags: [{ Key: Project, Value: mieruka }]
+
+  ApiFunctionUrl:
+    Type: AWS::Lambda::Url
+    Properties: { TargetFunctionArn: !GetAtt ApiFunction.Arn, AuthType: NONE, InvokeMode: BUFFERED }
+
+  ApiUrlPermission:
+    Type: AWS::Lambda::Permission
+    Properties: { FunctionName: !Ref ApiFunction, Action: 'lambda:InvokeFunctionUrl', Principal: '*', FunctionUrlAuthType: NONE }
+
+  ApiInvokePermission:
+    Type: AWS::Lambda::Permission
+    Properties: { FunctionName: !Ref ApiFunction, Action: 'lambda:InvokeFunction', Principal: '*', InvokedViaFunctionUrl: true }
+
+Outputs:
+  ApiUrl: { Value: !GetAtt ApiFunctionUrl.FunctionUrl, Export: { Name: mieruka-ApiUrl } }

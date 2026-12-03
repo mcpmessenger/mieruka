@@ -20,6 +20,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { loadPublicData } from './data.js';
 import { renderHome, renderDashboard, renderReceiptsIndex, renderReceipt, renderNotFound, PUBLIC_CSS } from './render.js';
+import { renderRunPage } from './render-hosted.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, '..', '..');
@@ -57,6 +58,7 @@ export function build({ stateDir = DEFAULT_STATE_DIR, outDir = DEFAULT_OUT_DIR, 
   write('dashboard.html', renderDashboard(data));
   write('receipts.html', renderReceiptsIndex(data));
   for (const r of data.receipts) write(path.join('receipts', `${r.id}.html`), renderReceipt(data, r));
+  write('run.html', renderRunPage());
   write('404.html', renderNotFound(data));
   write('style.css', fs.readFileSync(styleFile, 'utf8'));
   write('public.css', PUBLIC_CSS);
@@ -77,9 +79,15 @@ export function vercelConfig(files) {
     version: 3,
     routes: [
       { src: '/(.*)', headers: SECURITY_HEADERS, continue: true },
+      // the only write: POST /api/jobs (proxied to the job intake); job status is a read
+      { src: '^/api/jobs$', methods: ['POST'], dest: '/api/proxy' },
+      { src: '^/api/jobs/([A-Za-z0-9-]{8,64})$', methods: ['GET', 'HEAD'], dest: '/api/proxy?id=$1' },
       { src: '/(.*)', methods: WRITE_METHODS, status: 405, headers: { Allow: 'GET, HEAD' }, dest: '/405' },
       { src: '/(.*)\\.html', status: 404, dest: '/404' },
       { handle: 'filesystem' },
+      // hosted receipts at the Phase 0 address (committed receipts are files and matched above), and their index
+      { src: '^/receipts/([A-Za-z0-9-]{8,64})$', dest: '/hosted?id=$1' },
+      { src: '^/hosted$', dest: '/hosted' },
       { src: '/(.*)', status: 404, dest: '/404' },
     ],
     overrides,
@@ -97,6 +105,19 @@ export function writeVercelOutput({ outDir, files, vercelDir }) {
   }
   // the 405 body (a page, so the route has a file to serve)
   fs.writeFileSync(path.join(staticDir, '405.html'), '<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><title>Method Not Allowed</title></head><body><p>Method Not Allowed. This site is read-only.</p></body></html>\n');
+  // two functions: the job proxy and the hosted receipt renderer
+  const fnDir = path.join(HERE, 'functions');
+  const vc = { runtime: 'nodejs22.x', handler: 'index.mjs', launcherType: 'Nodejs', shouldAddHelpers: false };
+  const fn = (name, main, extra = []) => {
+    const d = path.join(vercelDir, 'functions', `${name}.func`);
+    fs.mkdirSync(d, { recursive: true });
+    fs.copyFileSync(path.join(fnDir, main), path.join(d, 'index.mjs'));
+    for (const f of extra) fs.copyFileSync(path.join(HERE, f), path.join(d, f));
+    fs.writeFileSync(path.join(d, 'package.json'), JSON.stringify({ type: 'module' }));
+    fs.writeFileSync(path.join(d, '.vc-config.json'), JSON.stringify(vc, null, 2));
+  };
+  fn('api/proxy', 'proxy.mjs');
+  fn('hosted', 'hosted.mjs', ['render-hosted.js', 'render.js', 'data.js']);
   const config = vercelConfig([...files, '405.html']);
   fs.writeFileSync(path.join(vercelDir, 'config.json'), JSON.stringify(config, null, 2) + '\n');
   return config;

@@ -1,0 +1,158 @@
+/**
+ * intake.mjs — the hosted job intake (AWS Lambda behind a function URL; the Vercel site proxies to it).
+ *
+ *   POST /jobs            { url, goal, expected: { text?, url? }, stacks: [...], provider, apiKey }
+ *   GET  /jobs/<id>       job status (no key material)
+ *   GET  /receipts/<id>   a hosted receipt record
+ *   GET  /receipts        recent hosted receipt ids
+ *
+ * The visitor's key is encrypted with KMS (bound to the job id) before it is queued and is otherwise
+ * held only in this function's memory for the request. It is never written to S3, a log or a response.
+ * A target that is private, loopback or link-local (or resolves to one) is refused before anything is
+ * queued, and the refusal is recorded as an INVALID receipt for each requested stack.
+ * Guardrails here: per-visitor daily run cap (hashed IP), and an operator-only model override.
+ * The per-run token and wall-clock caps and the concurrent-box cap are enforced on the box and by the
+ * dispatcher.
+ */
+import crypto from 'crypto';
+import { checkTarget, TargetRefused } from '../../harness/hosted/targets.js';
+import { DEFAULT_MODELS, keyShapeProblem, PROVIDERS, redact } from '../../harness/hosted/providers.js';
+import { invalidStackReceipt } from '../../harness/intake.js';
+
+export const TASK_STACKS = ['playwright', 'glazyr', 'axtree'];
+export const DISCLOSURE = 'Hosted runs load first-party resources only; cross-host subresources are blocked by egress policy.';
+const ID_RE = /^[A-Za-z0-9-]{8,64}$/;
+const sha256 = s => crypto.createHash('sha256').update(String(s)).digest('hex');
+const safeEqual = (a, b) => { const x = Buffer.from(String(a)), y = Buffer.from(String(b)); return x.length === y.length && crypto.timingSafeEqual(x, y); };
+
+function json(status, body, extra = {}) {
+  return { statusCode: status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store', ...extra }, body: JSON.stringify(body) };
+}
+
+/** Validate a POST /jobs body. Returns { job } or { problem }. The key is returned separately. */
+export function validateJobBody(b) {
+  if (!b || typeof b !== 'object') return { problem: 'the body must be a JSON object' };
+  const goal = typeof b.goal === 'string' ? b.goal.trim() : '';
+  if (!goal || goal.length > 500) return { problem: 'goal is required (1-500 characters)' };
+  const exp = b.expected ?? {};
+  const text = typeof exp.text === 'string' ? exp.text.trim() : '';
+  const url = typeof exp.url === 'string' ? exp.url.trim() : '';
+  if (!text && !url) return { problem: 'expected end-state is required: expected.text (what the finished page shows) and/or expected.url' };
+  if (text.length > 300) return { problem: 'expected.text is at most 300 characters' };
+  if (url) { try { const u = new URL(url); if (!['http:', 'https:'].includes(u.protocol)) throw 0; } catch { return { problem: 'expected.url must be an http(s) URL' }; } }
+  const stacks = Array.isArray(b.stacks) ? [...new Set(b.stacks)] : [];
+  if (!stacks.length || stacks.some(s => !TASK_STACKS.includes(s))) return { problem: `stacks must be one or more of ${TASK_STACKS.join(', ')}` };
+  if (!PROVIDERS.includes(b.provider)) return { problem: `provider must be one of ${PROVIDERS.join(', ')}` };
+  const keyProblem = keyShapeProblem(b.provider, b.apiKey);
+  if (keyProblem) return { problem: keyProblem };
+  if (typeof b.url !== 'string' || b.url.length > 2000) return { problem: 'url (the start URL) is required' };
+  return { job: { url: b.url.trim(), goal, expected: { ...(text ? { text } : {}), ...(url ? { url } : {}) }, stacks, provider: b.provider } };
+}
+
+/**
+ * @param {{ env: object, put: Function, get: Function, list: Function, send: Function, encrypt: Function,
+ *           bumpQuota: Function, dispatch: Function, lookup?: Function, now?: Function, uuid?: Function, log?: Function }} deps
+ */
+export function createIntake(deps) {
+  const { env, put, get, list, send, encrypt, bumpQuota, dispatch } = deps;
+  const now = deps.now ?? (() => new Date());
+  const uuid = deps.uuid ?? (() => crypto.randomUUID());
+  const log = deps.log ?? (o => console.log(JSON.stringify(o)));
+  const dailyCap = Number(env.DAILY_CAP ?? 5);
+
+  const record = (id, rec) => put(`receipts/${id}.json`, JSON.stringify(rec, null, 2));
+  const unscoredRecord = (stack, job, model, status, reason, extra) => {
+    const id = uuid();
+    const at = now().toISOString();
+    const receipt = { runId: id, scenarioId: 'task', model, generatedAt: at, winner: 'none', stacks: [invalidStackReceipt(stack, reason, 0)] };
+    return { id, rec: { recordVersion: 1, jobId: id, kind: 'task', hosted: true, disclosure: DISCLOSURE, stack, scenarioId: 'task', status, ...extra, task: { url: job.url, goal: job.goal, expected: job.expected }, agent: { provider: job.provider, model }, receipt, results: [], startedAt: at, finishedAt: at } };
+  };
+
+  async function postJobs(event) {
+    let body;
+    try { body = JSON.parse(event.isBase64Encoded ? Buffer.from(event.body ?? '', 'base64').toString('utf8') : (event.body ?? '')); } catch { return json(400, { error: 'the body must be JSON' }); }
+    const apiKey = typeof body?.apiKey === 'string' ? body.apiKey.trim() : '';
+    if (body) body.apiKey = apiKey;
+    const v = validateJobBody(body);
+    if (v.problem) return json(400, { error: redact(v.problem, apiKey) });
+    const job = v.job;
+
+    const h = Object.fromEntries(Object.entries(event.headers ?? {}).map(([k, val]) => [k.toLowerCase(), val]));
+    const operator = env.OPERATOR_TOKEN_SHA256 && h['x-mieruka-operator'] && safeEqual(sha256(h['x-mieruka-operator']), env.OPERATOR_TOKEN_SHA256);
+    let model = DEFAULT_MODELS[job.provider];
+    if (body.model !== undefined) {
+      if (!operator) return json(403, { error: 'model choice is not available in this phase: each provider uses a fixed default model' });
+      if (!/^[a-z0-9][a-z0-9.-]{2,63}$/.test(String(body.model))) return json(400, { error: 'model name is malformed' });
+      model = String(body.model);
+    }
+
+    // refuse private targets before anything is queued; record the refusal for each requested stack
+    try { await checkTarget(job.url, deps.lookup ? { lookup: deps.lookup } : {}); }
+    catch (e) {
+      if (!(e instanceof TargetRefused)) throw e;
+      const reason = `refused before launch: ${e.reason}`;
+      const ids = [];
+      for (const stack of job.stacks) {
+        const { id, rec } = unscoredRecord(stack, job, model, 'invalid', reason, { refusal: e.reason });
+        await record(id, rec); ids.push(id);
+      }
+      log({ route: 'POST /jobs', outcome: 'refused', stacks: job.stacks.length });
+      return json(422, { error: reason, refused: true, receipts: ids.map(id => ({ id, receiptUrl: `/receipts/${id}` })) });
+    }
+
+    // per-visitor daily run cap (each stack is one run), not applied to operator launches
+    if (!operator) {
+      const proxied = env.PROXY_SECRET_SHA256 && h['x-mieruka-proxy'] && safeEqual(sha256(h['x-mieruka-proxy']), env.PROXY_SECRET_SHA256);
+      const ip = (proxied && h['x-mieruka-client-ip']) || event.requestContext?.http?.sourceIp || 'unknown';
+      const day = now().toISOString().slice(0, 10);
+      const visitor = sha256(`${env.IP_SALT}|${ip}`);
+      const ok = await bumpQuota(`${visitor}#${day}`, job.stacks.length, dailyCap, Math.floor(now().getTime() / 1000) + 2 * 86400);
+      if (!ok) {
+        const cap = `per-visitor daily run cap (${dailyCap} runs per day)`;
+        const ids = [];
+        for (const stack of job.stacks) { const { id, rec } = unscoredRecord(stack, job, model, 'stopped', `not started: ${cap} reached`, { stoppedBy: cap }); await record(id, rec); ids.push(id); }
+        log({ route: 'POST /jobs', outcome: 'daily-cap', stacks: job.stacks.length });
+        return json(429, { error: `${cap} reached; try again tomorrow (UTC)`, stoppedBy: cap, receipts: ids.map(id => ({ id, receiptUrl: `/receipts/${id}` })) });
+      }
+    }
+
+    const jobs = [];
+    for (const stack of job.stacks) {
+      const jobId = uuid();
+      const keyCiphertext = await encrypt(apiKey, { purpose: 'mieruka-visitor-key', jobId });
+      await put(`jobs/${jobId}.json`, JSON.stringify({ jobId, kind: 'task', status: 'queued', stack, provider: job.provider, model, task: { url: job.url, goal: job.goal, expected: job.expected }, queuedAt: now().toISOString(), operator: Boolean(operator) }));
+      await send(JSON.stringify({ jobId, kind: 'task', stack, url: job.url, goal: job.goal, expected: job.expected, provider: job.provider, model, keyCiphertext }));
+      jobs.push({ jobId, stack, receiptUrl: `/receipts/${jobId}`, statusUrl: `/api/jobs/${jobId}` });
+    }
+    await dispatch().catch(() => {});   // the dispatcher also runs every minute
+    log({ route: 'POST /jobs', outcome: 'queued', stacks: job.stacks.length, operator: Boolean(operator) });
+    return json(202, { queued: jobs, model, disclosure: DISCLOSURE });
+  }
+
+  return async function handler(event) {
+    const method = event.requestContext?.http?.method ?? 'GET';
+    const path = (event.rawPath ?? '/').replace(/\/+$/, '') || '/';
+    try {
+      if (path === '/jobs') return method === 'POST' ? await postJobs(event) : json(405, { error: 'method not allowed' }, { allow: 'POST' });
+      let m = path.match(/^\/jobs\/([^/]+)$/);
+      if (m) {
+        if (method !== 'GET') return json(405, { error: 'method not allowed' }, { allow: 'GET' });
+        if (!ID_RE.test(m[1])) return json(404, { error: 'not found' });
+        const doc = await get(`jobs/${m[1]}.json`);
+        return doc ? json(200, JSON.parse(doc)) : json(404, { error: 'not found' });
+      }
+      if (path === '/receipts') return method === 'GET' ? json(200, { receipts: await list() }) : json(405, { error: 'method not allowed' }, { allow: 'GET' });
+      m = path.match(/^\/receipts\/([^/]+)$/);
+      if (m) {
+        if (method !== 'GET') return json(405, { error: 'method not allowed' }, { allow: 'GET' });
+        if (!ID_RE.test(m[1])) return json(404, { error: 'not found' });
+        const doc = await get(`receipts/${m[1]}.json`);
+        return doc ? json(200, JSON.parse(doc)) : json(404, { error: 'not found' });
+      }
+      return json(404, { error: 'not found' });
+    } catch (e) {
+      log({ route: `${method} ${path}`, outcome: 'error', error: String(e.message).slice(0, 200) });
+      return json(500, { error: 'internal error' });
+    }
+  };
+}
