@@ -1,0 +1,13 @@
+{
+  "imageId": "ami-0e66a00e050d9ed11",
+  "name": "mieruka-runner-20261203-unknown-mx71n2tv",
+  "region": "us-east-1",
+  "gitCommit": "d9ab1ccb254e1ecb0a5fc88828f83bfabb53d112",
+  "builder": "i-0f225039c55fc0c5a",
+  "baseAmi": "ami-014035e58e83d7505",
+  "builtAt": null,
+  "manifest": null,
+  "manifestSource": "not read from the console; reported by the first box run",
+  "gitCommitSource": "build-image log (source archive artifacts/images/d9ab1ccb254e1ecb0a5fc88828f83bfabb53d112.tar); the console does not print it",
+  "snapshotId": "snap-0785566680b1df63a"
+}
