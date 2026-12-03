@@ -148,6 +148,7 @@ Resources:
       Handler: index.handler
       Role: !GetAtt DispatcherRole.Arn
       Timeout: 30
+      MemorySize: 256
       ReservedConcurrentExecutions: 1   # one dispatcher at a time, so two cannot both see a free slot
       Environment:
         Variables:
@@ -232,6 +233,7 @@ Resources:
       Handler: index.handler
       Role: !GetAtt SweeperRole.Arn
       Timeout: 60
+      MemorySize: 256
       Environment:
         Variables:
           DLQ_URL: !Sub 'https://sqs.${AWS::Region}.amazonaws.com/${AWS::AccountId}/mieruka-jobs-dead'

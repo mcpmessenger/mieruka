@@ -1,15 +1,19 @@
 [Unit]
 Description=Mieruka runner: take one job, run it, power off (the instance terminates on shutdown)
-After=network-online.target cloud-final.service
+# cloud-init.service writes /etc/mieruka/box.json (write_files runs in its init stage). Do NOT order after
+# cloud-final.service: it runs after multi-user.target, and this unit is wanted by multi-user.target, so
+# that ordering is a cycle and systemd drops this job (seen on the first runner box).
+After=network-online.target cloud-init.service
 Wants=network-online.target
+# Power off when the supervisor exits either way (these belong in [Unit], not [Service]).
+SuccessAction=poweroff
+FailureAction=poweroff
 
 [Service]
 Type=oneshot
 ExecStart=/usr/local/bin/node /opt/mieruka/box/supervisor.mjs
 StandardOutput=journal+console
 StandardError=journal+console
-SuccessAction=poweroff
-FailureAction=poweroff
 TimeoutStartSec=infinity
 
 [Install]

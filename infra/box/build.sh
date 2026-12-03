@@ -118,6 +118,10 @@ install -m 0644 /opt/mieruka/box/mieruka-runner.service /etc/systemd/system/mier
 install -m 0644 /opt/mieruka/box/mieruka-hardstop.service /etc/systemd/system/mieruka-hardstop.service
 install -m 0644 /opt/mieruka/box/mieruka-hardstop.timer /etc/systemd/system/mieruka-hardstop.timer
 systemctl daemon-reload
+# refuse units that systemd would ignore parts of (the first box ignored SuccessAction in [Service])
+VERIFY=$(systemd-analyze verify mieruka-runner.service mieruka-hardstop.service mieruka-hardstop.timer 2>&1 || true)
+echo "systemd-analyze verify: ${VERIFY:-clean}"
+if echo "${VERIFY}" | grep -qiE "unknown|ignoring|cycle|invalid"; then echo "MIERUKA-BUILD-FAILED systemd units: ${VERIFY}"; sync; systemctl poweroff; exit 1; fi
 systemctl enable mieruka-runner.service mieruka-hardstop.timer
 
 step "clean"

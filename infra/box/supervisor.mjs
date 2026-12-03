@@ -154,6 +154,7 @@ async function jobEdition(job, cfg) {
 // ── main ─────────────────────────────────────────────────────────────────────
 
 async function main() {
+  for (let i = 0; i < 120 && !fs.existsSync(CONFIG_FILE); i++) await new Promise(r => setTimeout(r, 1000));
   const cfg = JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8'));
   const box = { instanceId: await imds('meta-data/instance-id'), instanceType: await imds('meta-data/instance-type'), az: await imds('meta-data/placement/availability-zone'), imageId: await imds('meta-data/ami-id') };
   log('box', JSON.stringify(box), 'image built', MANIFEST.builtAt, 'commit', MANIFEST.gitCommit);
