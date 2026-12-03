@@ -1,0 +1,211 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >-
+  Mieruka Online, Phase 1 foundation: network, KMS key for visitor model keys, job queue, run store and
+  visitor quota table. Every resource carries the tag Project=mieruka (stack tag, propagated).
+  Public egress from runner boxes is the model API and the task's target host only; AWS service traffic
+  (S3, SQS, KMS) goes through VPC endpoints.
+
+Parameters:
+  AvailabilityZone:
+    Type: AWS::EC2::AvailabilityZone::Name
+    Default: us-east-1a
+  VpcCidr:
+    Type: String
+    Default: 10.42.0.0/16
+  SubnetCidr:
+    Type: String
+    Default: 10.42.1.0/24
+
+Resources:
+  # ── network ───────────────────────────────────────────────────────────────
+  Vpc:
+    Type: AWS::EC2::VPC
+    Properties:
+      CidrBlock: !Ref VpcCidr
+      EnableDnsSupport: true          # needed for the interface endpoints' private DNS
+      EnableDnsHostnames: true
+      Tags: [{ Key: Name, Value: mieruka }]
+
+  InternetGateway:
+    Type: AWS::EC2::InternetGateway
+    Properties:
+      Tags: [{ Key: Name, Value: mieruka }]
+
+  GatewayAttachment:
+    Type: AWS::EC2::VPCGatewayAttachment
+    Properties: { VpcId: !Ref Vpc, InternetGatewayId: !Ref InternetGateway }
+
+  # One public subnet: runner boxes get a public IPv4 for their two allowed public destinations.
+  # No NAT gateway (it would cost more than the rest of the stack together).
+  PublicSubnet:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      CidrBlock: !Ref SubnetCidr
+      AvailabilityZone: !Ref AvailabilityZone
+      MapPublicIpOnLaunch: true
+      Tags: [{ Key: Name, Value: mieruka-public }]
+
+  RouteTable:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId: !Ref Vpc
+      Tags: [{ Key: Name, Value: mieruka }]
+
+  DefaultRoute:
+    Type: AWS::EC2::Route
+    DependsOn: GatewayAttachment
+    Properties: { RouteTableId: !Ref RouteTable, DestinationCidrBlock: 0.0.0.0/0, GatewayId: !Ref InternetGateway }
+
+  SubnetRouteTable:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties: { SubnetId: !Ref PublicSubnet, RouteTableId: !Ref RouteTable }
+
+  # ── AWS service traffic stays inside AWS ──────────────────────────────────
+  S3GatewayEndpoint:                  # free
+    Type: AWS::EC2::VPCEndpoint
+    Properties:
+      VpcId: !Ref Vpc
+      ServiceName: !Sub com.amazonaws.${AWS::Region}.s3
+      VpcEndpointType: Gateway
+      RouteTableIds: [!Ref RouteTable]
+
+  EndpointSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Mieruka interface endpoints - HTTPS from inside the VPC only
+      VpcId: !Ref Vpc
+      SecurityGroupIngress:
+        - { IpProtocol: tcp, FromPort: 443, ToPort: 443, CidrIp: !Ref VpcCidr, Description: 'HTTPS from the VPC' }
+      SecurityGroupEgress:
+        - { IpProtocol: '-1', CidrIp: 127.0.0.1/32, Description: 'no egress needed' }
+      Tags: [{ Key: Name, Value: mieruka-endpoints }]
+
+  SqsInterfaceEndpoint:               # ~USD 0.01/hour plus data
+    Type: AWS::EC2::VPCEndpoint
+    Properties:
+      VpcId: !Ref Vpc
+      ServiceName: !Sub com.amazonaws.${AWS::Region}.sqs
+      VpcEndpointType: Interface
+      PrivateDnsEnabled: true
+      SubnetIds: [!Ref PublicSubnet]
+      SecurityGroupIds: [!Ref EndpointSecurityGroup]
+
+  KmsInterfaceEndpoint:               # ~USD 0.01/hour plus data
+    Type: AWS::EC2::VPCEndpoint
+    Properties:
+      VpcId: !Ref Vpc
+      ServiceName: !Sub com.amazonaws.${AWS::Region}.kms
+      VpcEndpointType: Interface
+      PrivateDnsEnabled: true
+      SubnetIds: [!Ref PublicSubnet]
+      SecurityGroupIds: [!Ref EndpointSecurityGroup]
+
+  # Runner boxes: no inbound at all (no SSH). Outbound is narrowed further on the box itself
+  # (nftables, per run) to the model API host and the task's target host.
+  RunnerSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Mieruka runner boxes - no inbound; outbound web, DNS and the VPC endpoints
+      VpcId: !Ref Vpc
+      SecurityGroupEgress:
+        - { IpProtocol: tcp, FromPort: 443, ToPort: 443, CidrIp: 0.0.0.0/0, Description: 'HTTPS (model API, target host, VPC endpoints)' }
+        - { IpProtocol: tcp, FromPort: 80, ToPort: 80, CidrIp: 0.0.0.0/0, Description: 'HTTP target hosts' }
+        - { IpProtocol: udp, FromPort: 53, ToPort: 53, CidrIp: !Ref VpcCidr, Description: 'VPC resolver' }
+        - { IpProtocol: tcp, FromPort: 53, ToPort: 53, CidrIp: !Ref VpcCidr, Description: 'VPC resolver' }
+      Tags: [{ Key: Name, Value: mieruka-runner }]
+
+  # ── visitor model keys: encrypted at intake, decrypted only on the box ────
+  VisitorKeyKmsKey:                   # USD 1/month
+    Type: AWS::KMS::Key
+    Properties:
+      Description: Mieruka - encrypts a visitor's model API key in the job message; decrypted only in the runner box's memory
+      EnableKeyRotation: true
+      KeySpec: SYMMETRIC_DEFAULT
+      KeyUsage: ENCRYPT_DECRYPT
+      KeyPolicy:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: AccountAdministration
+            Effect: Allow
+            Principal: { AWS: !Sub 'arn:aws:iam::${AWS::AccountId}:root' }
+            Action: 'kms:*'
+            Resource: '*'
+
+  VisitorKeyKmsAlias:
+    Type: AWS::KMS::Alias
+    Properties: { AliasName: alias/mieruka-visitor-keys, TargetKeyId: !Ref VisitorKeyKmsKey }
+
+  # ── job queue: one message per run; no automatic retries of a visitor run ─
+  JobDeadLetterQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: mieruka-jobs-dead
+      SqsManagedSseEnabled: true
+      MessageRetentionPeriod: 86400
+
+  JobQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: mieruka-jobs
+      SqsManagedSseEnabled: true
+      MessageRetentionPeriod: 3600        # a job not picked up within an hour is dropped (and recorded by the sweeper)
+      VisibilityTimeout: 1200             # longer than the 10-minute visitor wall-clock cap plus boot time
+      ReceiveMessageWaitTimeSeconds: 20
+      RedrivePolicy:
+        deadLetterTargetArn: !GetAtt JobDeadLetterQueue.Arn
+        maxReceiveCount: 1                # a box that dies does not cause a silent re-run on the visitor's key
+
+  # ── run store: receipts, job records, box logs, editions ──────────────────
+  RunBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain                # receipts are records; deleting the stack keeps them
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketName: !Sub mieruka-runs-${AWS::AccountId}-${AWS::Region}
+      OwnershipControls: { Rules: [{ ObjectOwnership: BucketOwnerEnforced }] }
+      PublicAccessBlockConfiguration: { BlockPublicAcls: true, BlockPublicPolicy: true, IgnorePublicAcls: true, RestrictPublicBuckets: true }
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - { ServerSideEncryptionByDefault: { SSEAlgorithm: AES256 }, BucketKeyEnabled: true }
+      LifecycleConfiguration:
+        Rules:
+          - { Id: expire-box-logs, Status: Enabled, Prefix: logs/, ExpirationInDays: 30 }
+          - { Id: abort-incomplete-uploads, Status: Enabled, AbortIncompleteMultipartUpload: { DaysAfterInitiation: 1 } }
+
+  RunBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref RunBucket
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: '*'
+            Action: 's3:*'
+            Resource: [!GetAtt RunBucket.Arn, !Sub '${RunBucket.Arn}/*']
+            Condition: { Bool: { 'aws:SecureTransport': 'false' } }
+
+  # ── visitor quota: per hashed IP per UTC day (atomic counters) ────────────
+  QuotaTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: mieruka-quota
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions: [{ AttributeName: pk, AttributeType: S }]
+      KeySchema: [{ AttributeName: pk, KeyType: HASH }]
+      TimeToLiveSpecification: { AttributeName: expiresAt, Enabled: true }
+      SSESpecification: { SSEEnabled: true }
+
+Outputs:
+  VpcId: { Value: !Ref Vpc, Export: { Name: mieruka-VpcId } }
+  PublicSubnetId: { Value: !Ref PublicSubnet, Export: { Name: mieruka-PublicSubnetId } }
+  RouteTableId: { Value: !Ref RouteTable, Export: { Name: mieruka-RouteTableId } }
+  RunnerSecurityGroupId: { Value: !Ref RunnerSecurityGroup, Export: { Name: mieruka-RunnerSecurityGroupId } }
+  VisitorKeyKmsKeyArn: { Value: !GetAtt VisitorKeyKmsKey.Arn, Export: { Name: mieruka-VisitorKeyKmsKeyArn } }
+  JobQueueUrl: { Value: !Ref JobQueue, Export: { Name: mieruka-JobQueueUrl } }
+  JobQueueArn: { Value: !GetAtt JobQueue.Arn, Export: { Name: mieruka-JobQueueArn } }
+  JobDeadLetterQueueArn: { Value: !GetAtt JobDeadLetterQueue.Arn, Export: { Name: mieruka-JobDeadLetterQueueArn } }
+  RunBucketName: { Value: !Ref RunBucket, Export: { Name: mieruka-RunBucketName } }
+  QuotaTableName: { Value: !Ref QuotaTable, Export: { Name: mieruka-QuotaTableName } }
