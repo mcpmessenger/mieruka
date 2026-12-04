@@ -187,8 +187,14 @@ describe('start-up fixes from acceptance run 2', () => {
     const main = src.slice(src.indexOf('async function main'));
     expect(main.indexOf('prewarm();')).toBeGreaterThan(0);
     expect(main.indexOf('prewarm();')).toBeLessThan(main.indexOf('ReceiveMessageCommand'));
-    expect(src).toMatch(/PREWARM_DIRS = \['\/opt\/mieruka', '\/home\/runner\/\.npm\/_npx', '\/var\/lib\/mieruka\/glazyr-home'\]/);
-    expect(src).toMatch(/timeout: PREWARM_TIMEOUT_MS/);
+    // every stack's start-up files first, the Python stack last; one overall budget, enforced on the whole reader group
+    expect(src).toMatch(/PREWARM_DIRS = \['\/opt\/mieruka\/ms-playwright', '\/var\/lib\/mieruka\/glazyr-home', '\/home\/runner\/\.npm\/_npx', '\/opt\/mieruka\/glazyr', '\/opt\/mieruka\/app', '\/opt\/mieruka\/box', '\/opt\/mieruka\/bu'\]/);
+    expect(src).toMatch(/PREWARM_TIMEOUT_MS = 600_000/);
+    expect(src).toMatch(/execFileSync\('timeout', \['-k', '5', `\$\{Math\.ceil\(left \/ 1000\)\}s`, 'sh'/);
+    // the hard stop still covers the longest job: the read budget + the edition cap + 3 minutes for boot and the queue wait
+    const hardStopMin = Number(fs.readFileSync(new URL('../infra/box/mieruka-hardstop.timer', import.meta.url), 'utf8').match(/OnBootSec=(\d+)min/)[1]);
+    const editionMin = Number(src.match(/edition: \{ wallClockMs: (\d+) \* 60_000/)[1]);
+    expect(600_000 / 60_000 + editionMin + 3).toBeLessThanOrEqual(hardStopMin);
   });
 });
 

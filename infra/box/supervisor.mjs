@@ -274,18 +274,30 @@ async function jobTask(job, cfg) {
  * Read the browser, Playwright MCP, Glazyr and app files once at boot, before taking a job, so a
  * stack's start-up inside the job does not pay that first-read cost. Bounded; a timeout is logged.
  */
-export const PREWARM_DIRS = ['/opt/mieruka', '/home/runner/.npm/_npx', '/var/lib/mieruka/glazyr-home'];
-export const PREWARM_TIMEOUT_MS = 300_000;
+// In order: what every stack's start-up reads first, the Python stack last. Each directory is read with 8
+// parallel readers (a restored volume hydrates faster in parallel), within one overall budget; a directory the
+// budget does not reach is logged, never an error.
+export const PREWARM_DIRS = ['/opt/mieruka/ms-playwright', '/var/lib/mieruka/glazyr-home', '/home/runner/.npm/_npx', '/opt/mieruka/glazyr', '/opt/mieruka/app', '/opt/mieruka/box', '/opt/mieruka/bu'];
+export const PREWARM_TIMEOUT_MS = 600_000;
+export const PREWARM_READERS = 8;
 function prewarm() {
   const t0 = Date.now();
-  const dirs = PREWARM_DIRS.filter(d => fs.existsSync(d));
-  try {
-    execFileSync('sh', ['-c', 'find "$@" -type f -print0 | xargs -0 -r cat > /dev/null', 'prewarm', ...dirs], { stdio: 'ignore', timeout: PREWARM_TIMEOUT_MS });
-    log('prewarm: read', dirs.join(' '), 'in', Date.now() - t0, 'ms');
-  } catch (e) {
-    log('prewarm: stopped after', Date.now() - t0, 'ms:', e.code === 'ETIMEDOUT' ? `timeout ${PREWARM_TIMEOUT_MS} ms` : e.message);
+  const done = [];
+  for (const d of PREWARM_DIRS.filter(x => fs.existsSync(x))) {
+    const left = PREWARM_TIMEOUT_MS - (Date.now() - t0);
+    if (left <= 1000) { log('prewarm: budget used; not read:', d); continue; }
+    const t1 = Date.now();
+    try {
+      // coreutils timeout signals the whole reader group, so no reader outlives the budget into the job
+      execFileSync('timeout', ['-k', '5', `${Math.ceil(left / 1000)}s`, 'sh', '-c', `find "$1" -type f -print0 | xargs -0 -r -n 64 -P ${PREWARM_READERS} cat > /dev/null`, 'prewarm', d], { stdio: 'ignore' });
+      done.push(`${d} ${Date.now() - t1} ms`);
+    } catch (e) {
+      log('prewarm:', d, 'stopped after', Date.now() - t1, 'ms:', e.status === 124 || e.status === 137 ? `budget ${PREWARM_TIMEOUT_MS} ms reached` : e.message);
+    }
   }
+  log('prewarm: read', done.join(', '), '| total', Date.now() - t0, 'ms');
 }
+
 
 /** jobs/<id>.json as written by the intake or the sweeper, or null (none, or unreadable). */
 async function getJobRecord(s3, bucket, jobId) {

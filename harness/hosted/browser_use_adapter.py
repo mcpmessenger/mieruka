@@ -39,19 +39,39 @@ def tokenizer():
 
 
 # ── the local browser ────────────────────────────────────────────────────────────────────────────────────────
+CHROMIUM_START_S = 60
+
+
 def start_chromium(path, port):
+    """Chromium with a CDP port on 127.0.0.1 (the default address). Its stderr goes to a file, so a start that
+    fails says why: the error text is part of the exception (and of the check record)."""
     prof = tempfile.mkdtemp(prefix='bu-chrome-')
-    p = subprocess.Popen([path, '--headless=new', '--no-sandbox', f'--remote-debugging-port={port}', '--remote-debugging-address=127.0.0.1',
+    err_path = os.path.join(prof, 'chromium-stderr.log')
+    err = open(err_path, 'wb')
+    started = time.monotonic()
+    p = subprocess.Popen([path, '--headless=new', '--no-sandbox', f'--remote-debugging-port={port}',
                           f'--user-data-dir={prof}', '--no-first-run', '--no-default-browser-check', 'about:blank'],
-                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    for _ in range(100):
+                         stdout=subprocess.DEVNULL, stderr=err)
+    exited = None
+    while time.monotonic() - started < CHROMIUM_START_S:
         try:
             urllib.request.urlopen(f'http://127.0.0.1:{port}/json/version', timeout=2)
+            p.started_s = round(time.monotonic() - started, 1)
             return p
         except Exception:
-            time.sleep(0.2)
-    p.kill()
-    raise RuntimeError('the local Chromium did not start its CDP endpoint')
+            exited = p.poll()
+            if exited is not None:
+                break
+            time.sleep(0.25)
+    if exited is None:
+        p.kill()
+    err.close()
+    try:
+        tail = open(err_path, 'rb').read()[-3000:].decode('utf-8', 'replace').strip()
+    except OSError:
+        tail = ''
+    how = f'exited with code {exited}' if exited is not None else f'no CDP endpoint after {CHROMIUM_START_S} s'
+    raise RuntimeError(f'the local Chromium did not start its CDP endpoint ({how}; {path}). Chromium stderr: {tail or "(empty)"}')
 
 
 async def cdp_eval(port, expression, navigate=None):
@@ -243,7 +263,7 @@ async def run_task(spec, api_key):
 async def smoke(spec):
     """Box check without a model key: imports, offline tokenizer, local browser to the target, model API reached."""
     out = {'adapter': TOOL, 'checks': []}
-    add = lambda name, ok, detail='': out['checks'].append({'check': name, 'ok': bool(ok), 'detail': str(detail)[:500]})
+    add = lambda name, ok, detail='': out['checks'].append({'check': name, 'ok': bool(ok), 'detail': str(detail)[:3500]})
     try:
         import browser_use, pydantic_ai
         add('import browser_use', True, getattr(browser_use, '__version__', '?') + ' / pydantic_ai ' + getattr(pydantic_ai, '__version__', '?'))
@@ -257,7 +277,7 @@ async def smoke(spec):
     port = int(spec.get('cdpPort', 9335))
     try:
         chrome = start_chromium(spec['chromiumPath'], port)
-        add('local Chromium with CDP', True)
+        add('local Chromium with CDP', True, f'port open after {getattr(chrome, "started_s", "?")} s')
     except Exception as e:
         add('local Chromium with CDP', False, e)
         return out
