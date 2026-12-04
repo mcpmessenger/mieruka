@@ -304,7 +304,9 @@ describe('PBT 4: scoring soundness', () => {
       const receipt = computeReceipt(results, CONFIG);
       for (const s of receipt.stacks) {
         const r = results.find(x => x.stack === s.stack);
-        expect(s.success).toBe(r.success);
+        // a run the intake marks INVALID (e.g. a completed run that served 0 tokens, d5f7c59) is never scored a success
+        expect(s.success).toBe(s.status === 'INVALID' ? false : r.success);
+        if (s.status === 'INVALID') { expect(receipt.winner).not.toBe(s.stack); continue; }
         if (!r.success) {
           expect(s.tokensPerCorrectTask).toBe(Infinity);
           expect(receipt.winner).not.toBe(s.stack);

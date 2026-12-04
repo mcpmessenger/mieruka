@@ -137,31 +137,6 @@ export function harnessError(stdout, stderr) {
   return m ? `harness error: ${m[1].trim().slice(0, 500)}` : null;
 }
 
-// ── the Browser Use stack ────────────────────────────────────────────────────────────────────────────────────
-export const BU_DIR = '/opt/mieruka/bu-run';                       // holds an empty .env: browser-use loads the first .env upward
-export const BU_PYTHON = '/opt/mieruka/bu/bin/python';
-export const BU_ENV = { ANONYMIZED_TELEMETRY: 'false', TIKTOKEN_CACHE_DIR: '/opt/mieruka/bu/tiktoken', PYTHONUNBUFFERED: '1', PYTHONDONTWRITEBYTECODE: '1' };
-
-/** Box check for the Browser Use stack, no model key: imports, offline tokenizer, local browser to the target,
- *  the Agent reaching the model API through the egress rules (refused key expected), and every refusal logged. */
-async function jobBuSmoke(job, cfg) {
-  const { MODEL_API_HOSTS } = await import(`${APP}/harness/hosted/providers.js`);
-  const target = job.url ?? 'https://books.toscrape.com/';
-  const allow = await resolveAllowed([new URL(target).hostname, MODEL_API_HOSTS.google]);
-  const egress = installEgress(allow, cfg);
-  const { uid, gid } = runnerIds();
-  const out = `/tmp/mieruka-bu-smoke-${job.jobId}.json`;
-  fs.writeFileSync(out, ''); fs.chownSync(out, uid, gid);
-  const spec = { url: target, chromiumPath: MANIFEST.chromiumPath, model: 'gemini-3.5-flash' };
-  const r = await runAsRunner([BU_PYTHON, `${APP}/harness/hosted/browser_use_adapter.py`, '--smoke', out], { timeoutMs: CAPS['bu-smoke'].wallClockMs - 20_000, env: BU_ENV, input: Buffer.from(JSON.stringify(spec)), cwd: BU_DIR });
-  let doc = {};
-  try { doc = JSON.parse(fs.readFileSync(out, 'utf8') || '{}'); } catch { doc = {}; }
-  fs.rmSync(out, { force: true });
-  egress.refusedDuringRun = egressRefusals();
-  const checks = doc.checks ?? [];
-  return { status: checks.length && checks.every(c => c.ok) && !r.killedBy ? 'done' : 'failed', egress, buSmoke: checks, exitCode: r.code, stoppedBy: r.killedBy, stderrTail: r.stderr.slice(-3000) };
-}
-
 async function jobEdition(job, cfg) {
   const scenarioId = job.scenarioId;
   if (!EDITION_HOSTS[scenarioId]) throw new Error(`unknown scenario ${scenarioId}`);
@@ -219,6 +194,31 @@ function egressRefusals() {
     seen.set(k, (seen.get(k) ?? 0) + 1);
   }
   return { count: lines.length, destinations: [...seen].map(([d, n]) => ({ destination: d, times: n })).slice(0, 40) };
+}
+
+// ── the Browser Use stack ────────────────────────────────────────────────────────────────────────────────────
+export const BU_DIR = '/opt/mieruka/bu-run';                       // holds an empty .env: browser-use loads the first .env upward
+export const BU_PYTHON = '/opt/mieruka/bu/bin/python';
+export const BU_ENV = { ANONYMIZED_TELEMETRY: 'false', TIKTOKEN_CACHE_DIR: '/opt/mieruka/bu/tiktoken', PYTHONUNBUFFERED: '1', PYTHONDONTWRITEBYTECODE: '1' };
+
+/** Box check for the Browser Use stack, no model key: imports, offline tokenizer, local browser to the target,
+ *  the Agent reaching the model API through the egress rules (refused key expected), and every refusal logged. */
+async function jobBuSmoke(job, cfg) {
+  const { MODEL_API_HOSTS } = await import(`${APP}/harness/hosted/providers.js`);
+  const target = job.url ?? 'https://books.toscrape.com/';
+  const allow = await resolveAllowed([new URL(target).hostname, MODEL_API_HOSTS.google]);
+  const egress = installEgress(allow, cfg);
+  const { uid, gid } = runnerIds();
+  const out = `/tmp/mieruka-bu-smoke-${job.jobId}.json`;
+  fs.writeFileSync(out, ''); fs.chownSync(out, uid, gid);
+  const spec = { url: target, chromiumPath: MANIFEST.chromiumPath, model: 'gemini-3.5-flash' };
+  const r = await runAsRunner([BU_PYTHON, `${APP}/harness/hosted/browser_use_adapter.py`, '--smoke', out], { timeoutMs: CAPS['bu-smoke'].wallClockMs - 20_000, env: BU_ENV, input: Buffer.from(JSON.stringify(spec)), cwd: BU_DIR });
+  let doc = {};
+  try { doc = JSON.parse(fs.readFileSync(out, 'utf8') || '{}'); } catch { doc = {}; }
+  fs.rmSync(out, { force: true });
+  egress.refusedDuringRun = egressRefusals();
+  const checks = doc.checks ?? [];
+  return { status: checks.length && checks.every(c => c.ok) && !r.killedBy ? 'done' : 'failed', egress, buSmoke: checks, exitCode: r.code, stoppedBy: r.killedBy, stderrTail: r.stderr.slice(-3000) };
 }
 
 async function jobTask(job, cfg) {
