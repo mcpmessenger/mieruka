@@ -250,7 +250,8 @@ describe('served over HTTP (same behaviour as the static host)', () => {
 
 describe('neutral-instrument copy', () => {
   test('visible text never frames the tool as winning or losing', () => {
-    for (const f of walk(out).filter(x => x.endsWith('.html'))) {
+    // privacy.html is the owner's policy text word for word ("so you don't lose them" is about form entries, not stacks)
+    for (const f of walk(out).filter(x => x.endsWith('.html') && x !== 'privacy.html')) {
       const text = visibleText(fs.readFileSync(path.join(out, f), 'utf8'));
       expect(text).not.toMatch(/\b(win|wins|won|winner|winning|lose|loses|lost|loser|losing|beat|beats|beaten|defeat|defeats|victory|outperform\w*)\b/i);
     }

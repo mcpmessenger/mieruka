@@ -270,7 +270,7 @@ export function renderRunPage() {
         <label><input type="checkbox" name="stack" value="playwright" checked> Playwright MCP</label>
         <label><input type="checkbox" name="stack" value="axtree"> AX Tree (raw CDP)</label></div>
       <div class="field"><label for="provider">Model provider</label><select id="provider"><option value="anthropic">Anthropic</option><option value="openai">OpenAI</option></select></div>
-      <div class="field"><label for="key">API key</label><input id="key" type="password" required autocomplete="off"></div>
+      <div class="field"><label for="key">API key</label><input id="key" type="password" required autocomplete="off" aria-describedby="key-note"><span id="key-note" class="cell-sub">Used in memory for this run only — never saved. See the <a href="/privacy">privacy policy</a>.</span></div>
       <div class="form-actions"><button type="submit" class="btn-primary">Queue the runs</button><span id="status" class="muted" role="status"></span></div>
     </form>
     <div id="queued" aria-live="polite"></div>

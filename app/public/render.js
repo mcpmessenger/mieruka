@@ -47,13 +47,36 @@ pre.json { background: var(--surface); border: 1px solid var(--border); border-r
 
 const NAV = [['/', 'Home', 'home'], ['/dashboard', 'Dashboard', 'dashboard'], ['/receipts', 'Receipts', 'receipts'], ['/hosted', 'Hosted runs', 'hosted'], ['/run', 'Run a task', 'run']];
 
+/** The footer link every page carries. */
+export const PRIVACY_LINK = '<p class="footer-links"><a href="/privacy">Privacy policy</a></p>';
+
 function provenance(data) {
-  if (!data.sources?.length) return `<footer class="provenance"><p>Hosted run record, read from the run store. Hosted runs are a separate dataset from the committed results.</p></footer>`;
+  if (data.plain) return `<footer class="provenance">${PRIVACY_LINK}</footer>`;
+  if (!data.sources?.length) return `<footer class="provenance"><p>Hosted run record, read from the run store. Hosted runs are a separate dataset from the committed results.</p>${PRIVACY_LINK}</footer>`;
   const files = data.sources.map(s => `<code>${esc(s.file)}</code> <code>${esc(s.sha256.slice(0, 12))}</code>`).join(' &middot; ');
   return `<footer class="provenance">
     <p>This page shows committed results, which are read-only. Hosted runs are started only from <a href="/run">Run a task</a>; nothing else on the site accepts input.</p>
     <p>Data (file, first 12 characters of SHA-256): ${files}</p>
+    ${PRIVACY_LINK}
   </footer>`;
+}
+
+/** /privacy — the policy text, word for word as given by the site owner. */
+export const PRIVACY_POLICY = [
+  ['h1', 'Privacy Policy'],
+  ['p', 'No accounts. You do not sign up or log in to run a task.'],
+  ['p', 'Your API key is never saved. You enter your own Anthropic API key to pay for your run. It is held in memory only, used for that one run, and discarded when the run ends. It is never written to disk, a database, or a log, and it never appears on a receipt.'],
+  ['p', 'Receipts are public. Every run produces a public receipt showing the task address and goal you submitted, the stack used, the token counts, and the verdict. Do not put anything private in a task.'],
+  ['p', 'Rate limits. To enforce the daily run cap, your IP address is kept only as a salted hash. Your raw IP address is not stored.'],
+  ['p', 'No tracking. This site uses no cookies and no trackers. Your browser keeps your run form entries and your receipt links on your own machine so you don\'t lose them. Your API key is never stored there.'],
+  ['p', 'Questions: will@glazyr.com'],
+];
+
+export function renderPrivacy() {
+  const body = PRIVACY_POLICY.map(([tag, text]) => tag === 'p' && text.startsWith('Questions: ')
+    ? `<p>Questions: <a href="mailto:will@glazyr.com">will@glazyr.com</a></p>`
+    : `<${tag}>${esc(text)}</${tag}>`).join('\n    ');
+  return layout('Privacy Policy', `\n    ${body}\n  `, 'privacy', { sources: [], plain: true });
 }
 
 export function layout(title, body, active, data) {

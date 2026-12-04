@@ -19,7 +19,7 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { loadPublicData } from './data.js';
-import { renderHome, renderDashboard, renderReceiptsIndex, renderReceipt, renderNotFound, PUBLIC_CSS } from './render.js';
+import { renderHome, renderDashboard, renderReceiptsIndex, renderReceipt, renderNotFound, renderPrivacy, PUBLIC_CSS } from './render.js';
 import { renderRunPage, renderEditionPage } from './render-hosted.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -59,6 +59,7 @@ export function build({ stateDir = DEFAULT_STATE_DIR, outDir = DEFAULT_OUT_DIR, 
   write('receipts.html', renderReceiptsIndex(data));
   for (const r of data.receipts) write(path.join('receipts', `${r.id}.html`), renderReceipt(data, r));
   write('run.html', renderRunPage());
+  write('privacy.html', renderPrivacy());
   // hosted editions: a separate dataset from the fixture (runs.json is never read or written here)
   const edDir = path.join(stateDir, 'hosted-editions');
   if (fs.existsSync(edDir)) {
