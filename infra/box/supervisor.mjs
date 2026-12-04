@@ -31,6 +31,7 @@ export const DISCLOSURE = 'Hosted runs load first-party resources only; cross-ho
 const EDITION_HOSTS = { s1: ['httpbin.org'], s2: ['en.wikipedia.org'], s3: ['httpbin.org'], s4: ['en.wikipedia.org'] };
 const CAPS = {
   smoke:   { wallClockMs: 3 * 60_000 },
+  'bu-smoke': { wallClockMs: 5 * 60_000 },
   edition: { wallClockMs: 15 * 60_000, tokens: 5_000_000 },   // operator ceiling (raw CDP S2 alone is ~3.6M)
   task:    { wallClockMs: 10 * 60_000, tokens: 200_000, maxTurns: 40 },   // visitor caps
 };
@@ -81,11 +82,11 @@ function installEgress(allow, cfg) {
 /** Set in main(): rewrites jobs/<id>.json with a new in-flight status (e.g. "verifying"). */
 let setJobStatus = async () => {};
 
-function runAsRunner(args, { timeoutMs, env = {}, input = null, onStdout = null }) {
+function runAsRunner(args, { timeoutMs, env = {}, input = null, onStdout = null, cwd = APP }) {
   const { uid, gid } = runnerIds();
   return new Promise(resolve => {
     const child = spawn(args[0], args.slice(1), {
-      cwd: APP, uid, gid,
+      cwd, uid, gid,
       env: {
         PATH: '/usr/local/bin:/usr/bin:/bin', HOME: '/home/runner', LANG: 'C.UTF-8',
         MIERUKA_GLAZYR_MODE: 'native', MIERUKA_GLAZYR_INSTALL: '/opt/mieruka/glazyr', MIERUKA_GLAZYR_HOME: '/var/lib/mieruka/glazyr-home',
@@ -134,6 +135,31 @@ export const EDITION_CONNECT_TIMEOUT_MS = 180_000;
 export function harnessError(stdout, stderr) {
   const m = `${stderr ?? ''}\n${stdout ?? ''}`.match(/Harness error: ([^\n]+)/);
   return m ? `harness error: ${m[1].trim().slice(0, 500)}` : null;
+}
+
+// ── the Browser Use stack ────────────────────────────────────────────────────────────────────────────────────
+export const BU_DIR = '/opt/mieruka/bu-run';                       // holds an empty .env: browser-use loads the first .env upward
+export const BU_PYTHON = '/opt/mieruka/bu/bin/python';
+export const BU_ENV = { ANONYMIZED_TELEMETRY: 'false', TIKTOKEN_CACHE_DIR: '/opt/mieruka/bu/tiktoken', PYTHONUNBUFFERED: '1', PYTHONDONTWRITEBYTECODE: '1' };
+
+/** Box check for the Browser Use stack, no model key: imports, offline tokenizer, local browser to the target,
+ *  the Agent reaching the model API through the egress rules (refused key expected), and every refusal logged. */
+async function jobBuSmoke(job, cfg) {
+  const { MODEL_API_HOSTS } = await import(`${APP}/harness/hosted/providers.js`);
+  const target = job.url ?? 'https://books.toscrape.com/';
+  const allow = await resolveAllowed([new URL(target).hostname, MODEL_API_HOSTS.google]);
+  const egress = installEgress(allow, cfg);
+  const { uid, gid } = runnerIds();
+  const out = `/tmp/mieruka-bu-smoke-${job.jobId}.json`;
+  fs.writeFileSync(out, ''); fs.chownSync(out, uid, gid);
+  const spec = { url: target, chromiumPath: MANIFEST.chromiumPath, model: 'gemini-3.5-flash' };
+  const r = await runAsRunner([BU_PYTHON, `${APP}/harness/hosted/browser_use_adapter.py`, '--smoke', out], { timeoutMs: CAPS['bu-smoke'].wallClockMs - 20_000, env: BU_ENV, input: Buffer.from(JSON.stringify(spec)), cwd: BU_DIR });
+  let doc = {};
+  try { doc = JSON.parse(fs.readFileSync(out, 'utf8') || '{}'); } catch { doc = {}; }
+  fs.rmSync(out, { force: true });
+  egress.refusedDuringRun = egressRefusals();
+  const checks = doc.checks ?? [];
+  return { status: checks.length && checks.every(c => c.ok) && !r.killedBy ? 'done' : 'failed', egress, buSmoke: checks, exitCode: r.code, stoppedBy: r.killedBy, stderrTail: r.stderr.slice(-3000) };
 }
 
 async function jobEdition(job, cfg) {
@@ -308,7 +334,7 @@ async function main() {
   const cap = CAPS[job.kind];
   try {
     if (!cap) throw new Error(`unknown job kind ${job.kind}`);
-    outcome = job.kind === 'smoke' ? await jobSmoke(job, cfg) : job.kind === 'task' ? await jobTask(job, cfg) : await jobEdition(job, cfg);
+    outcome = job.kind === 'smoke' ? await jobSmoke(job, cfg) : job.kind === 'bu-smoke' ? await jobBuSmoke(job, cfg) : job.kind === 'task' ? await jobTask(job, cfg) : await jobEdition(job, cfg);
   } catch (e) {
     outcome = { status: e.refused ? 'invalid' : 'failed', error: e.message };
     log('job error:', e.message);

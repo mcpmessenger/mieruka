@@ -13,6 +13,9 @@ GIT_COMMIT='__GIT_COMMIT__'
 GLAZYR_VERSION='0.3.5'
 GLAZYR_SHELL_SHA256='71a074930239907205246f09d6df2e2cd2c378ea6ad56c50d7622042477c0fd8'
 PW_MCP_VERSION='0.0.86'
+BU_VERSION='1.0.9'
+BU_TIKTOKEN_VERSION='0.14.0'
+BU_WEBSOCKETS_VERSION='15.0.1'
 GLAZYR_HOME=/var/lib/mieruka/glazyr-home
 export DEBIAN_FRONTEND=noninteractive
 step() { echo "MIERUKA-BUILD-STEP $*"; }
@@ -109,6 +112,27 @@ fi
 PW_DEFAULT_VERSION=$(timeout 60 setpriv --reuid=runner --regid=runner --init-groups env -i HOME=/home/runner LOGNAME=runner USER=runner SHELL=/bin/sh TERM=dumb PATH=/usr/local/bin:/usr/bin:/bin "${PW_DEFAULT_CHROME}" --headless --no-sandbox --version 2>/dev/null || true)
 echo "playwright default browser path ok: ${PW_DEFAULT_CHROME} (${PW_DEFAULT_VERSION})"
 
+step "browser-use ${BU_VERSION}"
+# The Browser Use stack: browser-use (pinned) in its own virtualenv, run by harness/hosted/browser_use_adapter.py
+# from /opt/mieruka/bu-run, which holds an empty .env (browser-use loads the first .env upward of its working
+# directory). The tokenizer's encoding is cached here so the box needs no network for it; the installed set is
+# frozen into the image and its SHA-256 recorded in the manifest.
+python3 -m venv /opt/mieruka/bu
+timeout 1200 /opt/mieruka/bu/bin/pip install --no-cache-dir --disable-pip-version-check -q \
+  "browser-use[google,anthropic]==${BU_VERSION}" "tiktoken==${BU_TIKTOKEN_VERSION}" "websockets==${BU_WEBSOCKETS_VERSION}"
+/opt/mieruka/bu/bin/pip freeze --disable-pip-version-check > /opt/mieruka/bu/freeze.txt
+BU_FREEZE_SHA256=$(sha256sum /opt/mieruka/bu/freeze.txt | cut -d' ' -f1)
+BU_PYTHON=$(/opt/mieruka/bu/bin/python -c 'import platform; print(platform.python_version())')
+mkdir -p /opt/mieruka/bu/tiktoken /opt/mieruka/bu-run
+TIKTOKEN_CACHE_DIR=/opt/mieruka/bu/tiktoken /opt/mieruka/bu/bin/python -c "import tiktoken; assert len(tiktoken.get_encoding('cl100k_base').encode('hello world')) == 2"
+: > /opt/mieruka/bu-run/.env
+chmod -R a+rX /opt/mieruka/bu /opt/mieruka/bu-run
+# check: as the runner user with no network at all, the adapter imports browser-use and counts tokens
+BU_IMPORT=$(timeout 120 unshare -n setpriv --reuid=runner --regid=runner --init-groups env -i HOME=/home/runner PATH=/usr/bin:/bin ANONYMIZED_TELEMETRY=false TIKTOKEN_CACHE_DIR=/opt/mieruka/bu/tiktoken \
+  sh -c 'cd /opt/mieruka/bu-run && /opt/mieruka/bu/bin/python -c "import browser_use, tiktoken; print(browser_use.__version__, len(tiktoken.get_encoding(\"cl100k_base\").encode(\"hello world\")))"')
+echo "browser-use offline import as runner: ${BU_IMPORT}"
+if [ "${BU_IMPORT}" != "${BU_VERSION} 2" ]; then echo "MIERUKA-BUILD-FAILED browser-use offline import: ${BU_IMPORT}"; sync; systemctl poweroff; exit 1; fi
+
 step "s3 address ranges for the egress rules"
 fetch https://ip-ranges.amazonaws.com/ip-ranges.json | jq '[.prefixes[] | select(.service=="S3" and .region=="us-east-1") | .ip_prefix]' > /opt/mieruka/s3-ranges.json
 test "$(jq length /opt/mieruka/s3-ranges.json)" -gt 0
@@ -118,12 +142,14 @@ AX_FORMAT=$(grep -oE "FORMAT_VERSION = '[a-z0-9]+'" /opt/mieruka/app/harness/ada
 jq -n --arg built "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --arg commit "${GIT_COMMIT}" --arg node "$(node -v)" --arg ubuntu "$(. /etc/os-release; echo "$VERSION")" \
   --arg glazyr "${GLAZYR_VERSION}" --arg gsha "${GOT_SHA}" --arg gbundle "${GLAZYR_BUNDLE_VERSION}" --arg gbsha "${GLAZYR_BUNDLE_SHA256}" \
   --arg pwmcp "${PW_OFFLINE_VERSION}" --arg pwcore "${PW_CORE}" --arg chromium "${CHROMIUM_DIR}" --arg cpath "${CHROMIUM_PATH}" --arg ax "${AX_FORMAT}" \
+  --arg bu "${BU_VERSION}" --arg bupy "${BU_PYTHON}" --arg bufreeze "${BU_FREEZE_SHA256}" \
   '{builtAt:$built, gitCommit:$commit, chromiumPath:$cpath,
     versions:{ node:$node, ubuntu:$ubuntu,
       glazyr:{ package:"@glazyr/mcp", version:$glazyr, browserBundle:$gbundle, browserBundleSha256:$gbsha, headlessShellSha256:$gsha },
       playwrightMcp:{ package:"@playwright/mcp", version:$pwmcp, playwright:$pwcore, browser:$chromium },
       rawCdp:{ driver:"puppeteer-core (harness)", browser:$chromium },
-      axtree:{ adapter:"harness/adapters/axtree.js", perceptionFormat:("axtree/"+$ax), browser:$chromium } } }' > /opt/mieruka/manifest.json
+      axtree:{ adapter:"harness/adapters/axtree.js", perceptionFormat:("axtree/"+$ax), browser:$chromium },
+      browserUse:{ package:"browser-use", version:$bu, python:$bupy, freezeSha256:$bufreeze, adapter:"harness/hosted/browser_use_adapter.py", browser:$chromium } } }' > /opt/mieruka/manifest.json
 cat /opt/mieruka/manifest.json
 
 step "services"
