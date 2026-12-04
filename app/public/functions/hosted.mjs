@@ -3,7 +3,8 @@
 //
 // A receipt address for a job that exists but has not finished shows the job's live status and refreshes
 // itself until the receipt lands. "Not found" is only for an ID with neither a receipt nor an unfinished job.
-import { renderHostedReceipt, renderHostedIndex, renderHostedNotFound, renderHostedPending, renderHostedEnded, IN_FLIGHT } from './render-hosted.js';
+import { renderHostedReceipt, renderHostedIndex, renderHostedNotFound, renderHostedPending, renderHostedEnded, resultSummary, endedSummary, IN_FLIGHT } from './render-hosted.js';
+import { stackLabel } from './data.js';
 
 const API = (process.env.MIERUKA_API_URL || '').replace(/\/+$/, '');
 const ID_RE = /^[A-Za-z0-9-]{8,64}$/;
@@ -22,10 +23,44 @@ const getJson = async (p, fetchImpl) => {
   return { status: r.status, ok: r.ok, body: r.ok ? await r.json() : null };
 };
 
+function json(res, status, obj) {
+  res.statusCode = status;
+  for (const [k, v] of Object.entries(SEC)) res.setHeader(k, v);
+  res.setHeader('content-type', 'application/json');
+  res.setHeader('cache-control', 'no-store');
+  res.end(JSON.stringify(obj));
+}
+
 export function createHostedHandler({ fetchImpl = globalThis.fetch } = {}) {
+  /**
+   * GET /api/jobs/<id>/result — the inline result for a /run card: the receipt's figures when it has
+   * landed, the live status while the job is in flight, the stated reason if it ended without a receipt.
+   */
+  async function result(id, res) {
+    if (!id || !ID_RE.test(id)) return json(res, 404, { error: 'not found' });
+    try {
+      const r = await getJson(`/receipts/${id}`, fetchImpl);
+      if (r.ok) return json(res, 200, resultSummary(r.body, id));
+      if (r.status !== 404) return json(res, 502, { error: 'the run store is unreachable' });
+      const j = await getJson(`/jobs/${id}`, fetchImpl);
+      if (j.ok && j.body) {
+        if (IN_FLIGHT.includes(j.body.status)) return json(res, 200, { id, status: j.body.status, final: false });
+        if (!j.body.receiptId && typeof j.body.error === 'string' && j.body.error) {
+          return json(res, 200, { id, status: j.body.status, final: true, verdict: 'FAIL', stack: j.body.stack ?? null, stackLabel: stackLabel(j.body.stack ?? ''), servedTokens: null, modelTokens: null, durationMs: null,
+            expected: j.body.task?.expected ?? null, failed: true, failureHtml: endedSummary(j.body), receiptUrl: `/receipts/${id}` });
+        }
+      }
+      return json(res, 404, { error: 'not found' });
+    } catch {
+      return json(res, 502, { error: 'the run store is unreachable' });
+    }
+  }
+
   return async function handler(req, res) {
     if (req.method !== 'GET' && req.method !== 'HEAD') { res.statusCode = 405; res.setHeader('allow', 'GET, HEAD'); return res.end(); }
-    const id = new URL(req.url, 'http://x').searchParams.get('id');
+    const params = new URL(req.url, 'http://x').searchParams;
+    const id = params.get('id');
+    if (params.get('format') === 'result') return result(id, res);
     try {
       if (!id) {
         const [rec, act] = await Promise.all([getJson('/receipts', fetchImpl).catch(() => null), getJson('/jobs', fetchImpl).catch(() => null)]);

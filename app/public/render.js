@@ -43,6 +43,13 @@ pre.json { background: var(--surface); border: 1px solid var(--border); border-r
 .legend { font-size: 0.8rem; color: var(--muted); margin: 0.5rem 0 1.5rem; padding-left: 1.2rem; }
 .table-wrap { overflow-x: auto; }
 .receipt-table code { white-space: nowrap; }
+.run-cards { display: grid; gap: 0.75rem; margin: 0.5rem 0 1rem; }
+.run-card { background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: 0.75rem 1rem; }
+.run-card .run-head { margin: 0 0 0.4rem; }
+.run-card .result-row { font-size: 0.9rem; margin: 0.1rem 0; }
+.run-card .run-share { margin-top: 0.5rem; }
+.compare-strip { border: 1px solid var(--border); border-left: 3px solid var(--accent); border-radius: 6px; padding: 0.6rem 1rem; margin: 0 0 1.5rem; }
+.compare-strip ol { margin: 0.3rem 0 0 1.2rem; }
 `;
 
 const NAV = [['/', 'Home', 'home'], ['/dashboard', 'Dashboard', 'dashboard'], ['/receipts', 'Receipts', 'receipts'], ['/hosted', 'Hosted runs', 'hosted'], ['/run', 'Run a task', 'run']];

@@ -12,7 +12,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import os from 'os';
 import { createIntake } from '../infra/api/intake.mjs';
-import { renderRunPage, renderHostedReceipt, renderHostedPending, renderHostedIndex, failureSummary, queueExplanation, RUN_STORE_KEY } from '../app/public/render-hosted.js';
+import { renderRunPage, renderHostedReceipt, renderHostedPending, renderHostedIndex, failureSummary, queueExplanation, resultSummary, IN_FLIGHT_TEXT, RUN_STORE_KEY } from '../app/public/render-hosted.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -31,11 +31,12 @@ function fakeDom(html) {
   const byId = {}, listeners = {}, winListeners = {};
   const mk = (tag, attrs = {}) => {
     const el = { tagName: tag, children: [], attrs: { ...attrs }, value: attrs.value ?? '', checked: false, textContent: '', className: '', listeners: {},
-      appendChild(c) { this._text = undefined; this.children.push(c); c.parentNode = this; return c; },
+      appendChild(c) { this._text = undefined; this._html = null; this.children.push(c); c.parentNode = this; return c; },
       setAttribute(k, v) { this.attrs[k] = String(v); }, getAttribute(k) { return this.attrs[k] ?? null; },
       addEventListener(t, fn) { (this.listeners[t] ||= []).push(fn); },
       querySelector(sel) { const m = sel.match(/data-id="([^"]+)"/); const walk = n => { for (const c of n.children) { if (m && c.attrs['data-id'] === m[1]) return c; const r = walk(c); if (r) return r; } return null; }; return walk(this); } };
-    Object.defineProperty(el, 'textContent', { get() { return el._text ?? el.children.map(c => c.textContent).join(''); }, set(v) { el._text = String(v); el.children = []; } });
+    Object.defineProperty(el, 'textContent', { get() { return el._html != null ? el._html.replace(/<[^>]+>/g, ' ') : (el._text ?? el.children.map(c => c.textContent).join('')); }, set(v) { el._text = String(v); el._html = null; el.children = []; } });
+    Object.defineProperty(el, 'innerHTML', { get() { return el._html ?? ''; }, set(v) { el._html = String(v); el._text = undefined; el.children = []; } });
     return el;
   };
   for (const m of html.matchAll(/<(input|textarea|select|div|span|form)\b([^>]*)>/g)) {
@@ -391,6 +392,181 @@ describe('queue: dispatcher state, queue timeout, and the status page', () => {
     expect(html).not.toMatch(/id="url"[^>]*value=/);
     expect(html).toContain('If you give both text and URL, both must match.');
     expect(html.indexOf('If you give both text and URL, both must match.')).toBeLessThan(html.indexOf('id="etext"'));
+  });
+});
+
+// ── inline results on /run ────────────────────────────────────────────────────────────────────
+describe('inline results on /run', () => {
+  const KEY = 'sk-ant-api03-' + 'R'.repeat(60);
+  const jid = i => `00000000-0000-4000-8000-00000000010${i}`;
+  const receipt = ({ stack, served, input, output, latency, pass, reason, finalUrl, excerpt }) => ({
+    kind: 'task', status: 'done', stack,
+    task: { url: 'https://books.toscrape.com/catalogue/category/books/poetry_23/index.html', goal: 'g', expected: { text: 'Slow States of Collapse', url: 'https://books.toscrape.com/catalogue/slow-states-of-collapse-poems_960/index.html' } },
+    receipt: { stacks: [{ stack, tokensTotal: served, latencyMs: latency, success: pass }] }, results: [],
+    agent: { provider: 'anthropic', model: 'claude-sonnet-5-5', turns: 2, modelUsage: { input, output } },
+    verifier: { verdict: pass ? 'PASS' : 'FAIL', methodId: 'page-state/v2', reason: reason ?? 'the final page shows the expected end-state', evidence: { finalUrl, pageExcerpt: excerpt ?? '', checks: [{ kind: 'text', expected: 'Slow States of Collapse', found: pass }, { kind: 'url', found: pass, actual: finalUrl }] } },
+  });
+  const textOf = n => (n.textContent ?? '');
+  const cards = byId => { const out = []; const walk = n => { for (const c of n.children ?? []) { if (c.className === 'run-card') out.push(c); walk(c); } }; walk(byId.queued); return out; };
+  const find = (n, cls) => { for (const c of n.children ?? []) { if (c.className === cls) return c; const r = find(c, cls); if (r) return r; } return null; };
+  // a fake site: POST queues the given stacks; status follows a script per job; /result serves the receipt summary
+  function site(stacks, script, receipts) {
+    const calls = [];
+    const step = {};
+    const fetchImpl = async (url, init) => {
+      calls.push(url);
+      if (url === '/api/jobs' && init?.method === 'POST') return { status: 202, ok: true, json: async () => ({ queued: stacks.map((s, i) => ({ jobId: jid(i + 1), stack: s, receiptUrl: `/receipts/${jid(i + 1)}` })) }) };
+      const m = url.match(/^\/api\/jobs\/([^/]+)(\/result)?$/);
+      const id = decodeURIComponent(m[1]);
+      if (m[2]) return receipts[id] ? { status: 200, ok: true, json: async () => resultSummary(receipts[id], id) } : { status: 200, ok: true, json: async () => ({ id, status: 'running', final: false }) };
+      const seq = script[id]; const k = step[id] = Math.min((step[id] ?? -1) + 1, seq.length - 1);
+      return { status: 200, ok: true, json: async () => ({ jobId: id, status: seq[k] }) };
+    };
+    return { fetchImpl, calls };
+  }
+  const submit = async (a, stacks) => {
+    const { byId } = a.dom;
+    byId.__stacks.forEach(b => { b.checked = stacks.includes(b.value); });
+    byId.url.value = 'https://books.toscrape.com/catalogue/category/books/poetry_23/index.html'; byId.goal.value = 'g'; byId.etext.value = 'Slow States of Collapse'; byId.key.value = KEY;
+    a.fire(byId.task, 'submit');
+    for (let i = 0; i < 6; i++) await flush();
+  };
+  const tick = async a => { const t = a.timers.shift(); if (t) t(); for (let i = 0; i < 6; i++) await flush(); return !!t; };
+
+  test('one stack: the card moves queued \u2192 running \u2192 verifying \u2192 the final verdict with token counts, no clicks; polling then stops', async () => {
+    const rec = receipt({ stack: 'axtree', served: 1820, input: 3000, output: 120, latency: 21644, pass: true, finalUrl: 'https://books.toscrape.com/catalogue/slow-states-of-collapse-poems_960/index.html' });
+    const receipts = {};
+    const s = site(['axtree'], { [jid(1)]: ['queued', 'running', 'verifying', 'done'] }, receipts);
+    const storage = new Map();
+    const a = runPageScript({ storage, fetchImpl: s.fetchImpl });
+    await submit(a, ['axtree']);
+    const seen = [textOf(cards(a.dom.byId)[0])];                                // right after queueing (the first poll has run)
+    for (let i = 0; i < 3; i++) { await tick(a); seen.push(textOf(cards(a.dom.byId)[0])); }
+    expect(seen[0]).toContain(IN_FLIGHT_TEXT.queued);
+    expect(seen.some(t => t.includes(IN_FLIGHT_TEXT.running))).toBe(true);
+    expect(seen.some(t => t.includes(IN_FLIGHT_TEXT.verifying))).toBe(true);
+    receipts[jid(1)] = rec;                                                     // the receipt lands when the job ends
+    await tick(a); await tick(a);
+    const b = a;
+    const c = textOf(cards(b.dom.byId)[0]);
+    expect(c).toContain('AX Tree (raw CDP)');
+    expect(c).toContain('PASS');
+    expect(c).toContain('Served tokens: 1,820');
+    expect(c).toContain('Model tokens: 3,000 in / 120 out (claude-sonnet-5-5)');
+    expect(c).toContain('Duration: 21.6 s');
+    expect(c).toContain('Expected end state: text "Slow States of Collapse" and URL https://books.toscrape.com/catalogue/slow-states-of-collapse-poems_960/index.html');
+    expect(c).toContain('Shareable copy: receipt 00000000');
+    expect(find(cards(b.dom.byId)[0], 'run-failure')).toBeNull();
+    // every card is final: polling stops (the last scheduled tick schedules nothing)
+    while (b.timers.length) await tick(b);
+    const before = s.calls.length; await tick(b);
+    expect(s.calls.length).toBe(before);
+    expect(s.calls.filter(u => u.endsWith('/result'))).toHaveLength(1);          // the result is fetched once
+    expect(b.timers).toHaveLength(0);
+    expect(storage.get(RUN_STORE_KEY)).not.toContain(KEY);
+  });
+
+  test('the live card walks the states in place on the same page (status endpoint only, until the job ends)', async () => {
+    const s = site(['glazyr'], { [jid(1)]: ['queued', 'running', 'verifying', 'verifying'] }, {});
+    const a = runPageScript({ storage: new Map(), fetchImpl: s.fetchImpl });
+    await submit(a, ['glazyr']);
+    for (let i = 0; i < 4; i++) await tick(a);
+    expect(s.calls.filter(u => u.endsWith('/result'))).toHaveLength(0);
+    expect(textOf(cards(a.dom.byId)[0])).toContain(IN_FLIGHT_TEXT.verifying);
+  });
+
+  test('two stacks: both cards finish inline and the comparison strip shows served tokens lowest first with the ratio vs the highest', async () => {
+    const receipts = {
+      [jid(1)]: receipt({ stack: 'glazyr', served: 12459, input: 28365, output: 860, latency: 16530, pass: true, finalUrl: 'u' }),
+      [jid(2)]: receipt({ stack: 'playwright', served: 25515, input: 50196, output: 879, latency: 105136, pass: true, finalUrl: 'u' }),
+    };
+    const s = site(['glazyr', 'playwright'], { [jid(1)]: ['done'], [jid(2)]: ['done'] }, receipts);
+    const a = runPageScript({ storage: new Map(), fetchImpl: s.fetchImpl });
+    await submit(a, ['glazyr', 'playwright']);
+    await tick(a); await tick(a);
+    const cs = cards(a.dom.byId);
+    expect(cs.map(c => textOf(c).includes('PASS'))).toEqual([true, true]);
+    const strip = find(a.dom.byId.queued, 'compare-strip');
+    expect(strip).not.toBeNull();
+    const t = textOf(strip);
+    expect(t.indexOf('Glazyr MCP')).toBeLessThan(t.indexOf('Playwright MCP'));
+    expect(t).toContain('12,459 tokens');
+    expect(t).toContain('25,515 tokens');
+    expect(t).toContain('2.0\u00d7 fewer served tokens than Playwright MCP');        // 25515 / 12459 = 2.05
+    expect(t).toContain('the highest served-token count here');
+    expect(t).not.toMatch(/\b(win|wins|won|winner|winning|lose|loses|lost|loser|losing|beat|beats|beaten|defeat|victory|outperform\w*)\b/i);
+    // the figures are the receipts' figures
+    expect(resultSummary(receipts[jid(1)], jid(1)).servedTokens).toBe(12459);
+    expect(resultSummary(receipts[jid(2)], jid(2)).servedTokens).toBe(25515);
+  });
+
+  test('no comparison strip until every run of the submission has finished', async () => {
+    const receipts = { [jid(1)]: receipt({ stack: 'glazyr', served: 100, input: 1, output: 1, latency: 1, pass: true, finalUrl: 'u' }) };
+    const s = site(['glazyr', 'playwright'], { [jid(1)]: ['done'], [jid(2)]: ['running'] }, receipts);
+    const a = runPageScript({ storage: new Map(), fetchImpl: s.fetchImpl });
+    await submit(a, ['glazyr', 'playwright']);
+    await tick(a); await tick(a);
+    expect(find(a.dom.byId.queued, 'compare-strip')).toBeNull();
+    expect(a.timers.length).toBeGreaterThan(0);                                 // still polling for the live one
+  });
+
+  test('reloading /run mid-run restores the cards with their live status and resumes polling', async () => {
+    const storage = new Map();
+    const s = site(['playwright'], { [jid(1)]: ['running', 'running'] }, {});
+    const a = runPageScript({ storage, fetchImpl: s.fetchImpl });
+    await submit(a, ['playwright']);
+    await tick(a);
+    expect(textOf(cards(a.dom.byId)[0])).toContain(IN_FLIGHT_TEXT.running);
+    const s2 = site(['playwright'], { [jid(1)]: ['verifying'] }, {});
+    const b = runPageScript({ storage, fetchImpl: s2.fetchImpl });
+    expect(textOf(cards(b.dom.byId)[0])).toContain(IN_FLIGHT_TEXT.running);    // restored before any network call
+    for (let i = 0; i < 6; i++) await flush();
+    expect(s2.calls).toContain(`/api/jobs/${jid(1)}`);                          // polling resumed
+    expect(textOf(cards(b.dom.byId)[0])).toContain(IN_FLIGHT_TEXT.verifying);
+    expect(storage.get(RUN_STORE_KEY)).not.toContain(KEY);
+  });
+
+  test('a failed run shows the same "Why this run failed" block inline as its receipt page', async () => {
+    const rec = receipt({ stack: 'playwright', served: 29040, input: 210188, output: 1257, latency: 178891, pass: false, reason: 'the final page does not contain "Slow States of Collapse"', finalUrl: 'chrome-error://chromewebdata/', excerpt: 'This site can\u2019t be reached' });
+    rec.status = 'stopped'; rec.stoppedBy = 'token cap (200,000 tokens)';
+    const s = site(['playwright'], { [jid(1)]: ['stopped'] }, { [jid(1)]: rec });
+    const a = runPageScript({ storage: new Map(), fetchImpl: s.fetchImpl });
+    await submit(a, ['playwright']);
+    await tick(a); await tick(a);
+    const c = cards(a.dom.byId)[0];
+    expect(textOf(c)).toContain('FAIL');
+    expect(textOf(c)).toContain('Stopped by: token cap (200,000 tokens)');
+    const inline = find(c, 'run-failure').innerHTML;
+    expect(inline).toBe(failureSummary(rec));
+    expect(renderHostedReceipt(rec, jid(1))).toContain(inline);                // the receipt page shows exactly this block
+    expect(inline).toContain('Why this run failed:');
+  });
+
+  test('GET /api/jobs/<id>/result: receipt figures, live status, ended reason, or not found', async () => {
+    const ID = '22222222-2222-4333-8444-555555555555';
+    const rec = receipt({ stack: 'glazyr', served: 695, input: 5670, output: 223, latency: 32252, pass: true, finalUrl: 'u' });
+    const call = async routes => {
+      const fetchImpl = async url => { const p = new URL(url, 'http://api').pathname; const r = routes[p]; return r ? { ok: true, status: 200, json: async () => r } : { ok: false, status: 404, json: async () => ({}) }; };
+      const res = { headers: {}, setHeader(k, v) { this.headers[k.toLowerCase()] = v; }, end(b) { this.body = b; } };
+      await createHostedHandler({ fetchImpl })({ method: 'GET', url: `/hosted?id=${ID}&format=result` }, res);
+      return { status: res.statusCode, type: res.headers['content-type'], body: JSON.parse(res.body) };
+    };
+    const done = await call({ [`/receipts/${ID}`]: rec });
+    expect(done.type).toBe('application/json');
+    expect(done.body).toMatchObject({ final: true, verdict: 'PASS', stack: 'glazyr', servedTokens: 695, modelTokens: { input: 5670, output: 223 }, durationMs: 32252, failed: false, failureHtml: '', receiptUrl: `/receipts/${ID}` });
+    expect((await call({ [`/jobs/${ID}`]: { jobId: ID, status: 'running' } })).body).toEqual({ id: ID, status: 'running', final: false });
+    const ended = await call({ [`/jobs/${ID}`]: { jobId: ID, status: 'failed', expired: true, stack: 'playwright', error: 'not started within 45 minutes of queueing' } });
+    expect(ended.body).toMatchObject({ final: true, verdict: 'FAIL', failed: true });
+    expect(ended.body.failureHtml).toContain('not started within 45 minutes of queueing');
+    expect((await call({})).status).toBe(404);
+  });
+
+  test('the result route is deployed read-only, ahead of the write-method guard', async () => {
+    const { vercelConfig } = await import('../app/public/build.js');
+    const routes = vercelConfig([]).routes;
+    const i = routes.findIndex(r => r.src === '^/api/jobs/([A-Za-z0-9-]{8,64})/result$');
+    expect(routes[i]).toEqual({ src: '^/api/jobs/([A-Za-z0-9-]{8,64})/result$', methods: ['GET', 'HEAD'], dest: '/hosted?id=$1&format=result' });
+    expect(i).toBeLessThan(routes.findIndex(r => r.status === 405));
   });
 });
 

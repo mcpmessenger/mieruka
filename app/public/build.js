@@ -90,6 +90,8 @@ export function vercelConfig(files) {
       // the only write: POST /api/jobs (proxied to the job intake); job status is a read
       { src: '^/api/jobs$', methods: ['POST'], dest: '/api/proxy' },
       { src: '^/api/jobs/([A-Za-z0-9-]{8,64})$', methods: ['GET', 'HEAD'], dest: '/api/proxy?id=$1' },
+      // a finished run's inline result for /run (read-only, rendered by the hosted function from the receipt)
+      { src: '^/api/jobs/([A-Za-z0-9-]{8,64})/result$', methods: ['GET', 'HEAD'], dest: '/hosted?id=$1&format=result' },
       { src: '/(.*)', methods: WRITE_METHODS, status: 405, headers: { Allow: 'GET, HEAD' }, dest: '/405' },
       { src: '/(.*)\\.html', status: 404, dest: '/404' },
       { handle: 'filesystem' },

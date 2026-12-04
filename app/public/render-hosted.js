@@ -230,14 +230,44 @@ export function renderHostedPending(job, id) {
   `, 'hosted', { sources: [] });
 }
 
+/** The reason box of a job that ended without a receipt (shown on its page and inline on /run). */
+export function endedSummary(job) {
+  return `<div class="failure-summary" role="note" style="border:1px solid #b3261e;border-radius:6px;padding:.5rem .8rem;margin:.5rem 0 1rem">
+      <p><span class="fail"><strong>${esc(job.expired ? 'Not started:' : 'Failed:')}</strong></span> ${esc(job.error)}</p>
+    </div>`;
+}
+
+/**
+ * The inline result of a finished run for the /run page cards (GET /api/jobs/<id>/result). Every value
+ * comes from the receipt record; a failed run carries the same "Why this run failed" block its receipt
+ * page shows (failureSummary), so the two never differ.
+ */
+export function resultSummary(rec, id) {
+  const s = rec.receipt?.stacks?.[0] ?? null;
+  const invalid = rec.status === 'invalid' || s?.status === 'INVALID';
+  const failed = runFailed(rec);
+  return {
+    id, status: rec.status, final: true,
+    verdict: invalid ? 'INVALID' : rec.verifier?.verdict ?? (failed ? 'FAIL' : 'PASS'),
+    stack: s?.stack ?? rec.stack ?? null, stackLabel: stackLabel(s?.stack ?? rec.stack ?? ''),
+    servedTokens: invalid ? null : (s?.tokensTotal ?? null),
+    modelTokens: rec.agent?.modelUsage ? { input: rec.agent.modelUsage.input ?? 0, output: rec.agent.modelUsage.output ?? 0 } : null,
+    model: rec.agent?.model ?? null,
+    durationMs: s?.latencyMs ?? null,
+    expected: rec.task?.expected ?? null,
+    stoppedBy: rec.stoppedBy ?? null,
+    failed,
+    failureHtml: failed ? failureSummary(rec) : '',
+    receiptUrl: `/receipts/${id}`,
+  };
+}
+
 /** A finished job with no receipt and a stated reason (failed by the queue timeout, or its box died). */
 export function renderHostedEnded(job, id) {
   return layout(`Run ${String(id).slice(0, 8)}: ${job.status}`, `
     <p class="muted"><a href="/hosted">&larr; Hosted runs</a></p>
     <h1>Run ended without a receipt</h1>
-    <div class="failure-summary" role="note" style="border:1px solid #b3261e;border-radius:6px;padding:.5rem .8rem;margin:.5rem 0 1rem">
-      <p><span class="fail"><strong>${esc(job.expired ? 'Not started:' : 'Failed:')}</strong></span> ${esc(job.error)}</p>
-    </div>
+    ${endedSummary(job)}
     <div class="meta-row">
       <span><strong>Run:</strong> <code>${esc(id)}</code></span>
       ${job.stack ? `<span><strong>Stack:</strong> ${esc(stackLabel(job.stack))}</span>` : ''}
@@ -288,40 +318,97 @@ export function renderRunPage() {
       function save() { try { localStorage.setItem(STORE, JSON.stringify({ form: state.form, submissions: state.submissions.slice(0, 10) })); } catch (e) {} }
       function readForm() { var o = {}; FIELDS.forEach(function (k) { o[k] = $(k).value; }); o.stacks = boxes().filter(function (b) { return b.checked; }).map(function (b) { return b.value; }); return o; }
       function writeForm(o) { if (!o) return; FIELDS.forEach(function (k) { if (typeof o[k] === 'string') $(k).value = o[k]; }); if (Array.isArray(o.stacks)) boxes().forEach(function (b) { b.checked = o.stacks.indexOf(b.value) !== -1; }); }
+      var LIVE_TEXT = ${JSON.stringify(IN_FLIGHT_TEXT)};
+      var num = function (n) { return n == null ? '\\u2014' : Number(n).toLocaleString('en-US'); };
+      var el = function (tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+      var row = function (dl, k, v) { var r = el('div', 'result-row'); r.appendChild(el('strong', null, k + ': ')); r.appendChild(document.createTextNode(v)); dl.appendChild(r); };
+      // one card per run: live status while in flight; the finished result inline once it has landed
+      function card(run) {
+        var c = el('div', 'run-card'); c.setAttribute('data-id', run.id);
+        var head = el('p', 'run-head'); head.appendChild(el('strong', null, labelOf(run.stack)));
+        var res = run.result;
+        if (res && res.final) {
+          head.appendChild(document.createTextNode(' '));
+          head.appendChild(el('span', res.verdict === 'PASS' ? 'verdict pass' : 'verdict fail', res.verdict));
+          c.appendChild(head);
+          var dl = el('div', 'result-body');
+          if (res.missing) row(dl, 'Result', 'no receipt is available for this run');
+          else {
+            row(dl, 'Served tokens', num(res.servedTokens));
+            row(dl, 'Model tokens', res.modelTokens ? num(res.modelTokens.input) + ' in / ' + num(res.modelTokens.output) + ' out' + (res.model ? ' (' + res.model + ')' : '') : '\\u2014');
+            row(dl, 'Duration', res.durationMs == null ? '\\u2014' : (res.durationMs / 1000).toFixed(1) + ' s');
+            var e = res.expected || {};
+            row(dl, 'Expected end state', [e.text ? 'text "' + e.text + '"' : '', e.url ? 'URL ' + e.url : ''].filter(Boolean).join(' and ') || '\\u2014');
+            if (res.stoppedBy) row(dl, 'Stopped by', res.stoppedBy);
+          }
+          c.appendChild(dl);
+          // the same "Why this run failed" block the receipt page shows, rendered by the site from the receipt
+          if (res.failed && res.failureHtml) { var w = el('div', 'run-failure'); w.innerHTML = res.failureHtml; c.appendChild(w); }
+        } else {
+          var s = el('span', 'run-status muted', run.status ? ' \\u2014 ' + (LIVE_TEXT[run.status] || run.status) : ''); s.setAttribute('data-id', run.id);
+          head.appendChild(s); c.appendChild(head);
+        }
+        var share = el('p', 'cell-sub run-share');
+        share.appendChild(document.createTextNode(res && res.final ? 'Shareable copy: ' : 'Shareable copy (the same result, at its own address): '));
+        var a = el('a', null, 'receipt ' + run.id.slice(0, 8)); a.href = run.receiptUrl; a.target = '_blank'; a.rel = 'noopener'; share.appendChild(a);
+        c.appendChild(share);
+        return c;
+      }
+      // two or more stacks on one submission: served tokens side by side, lowest first, ratio vs the highest
+      function strip(sub) {
+        var done = sub.runs.filter(function (r) { return r.result && r.result.final && typeof r.result.servedTokens === 'number'; });
+        if (sub.runs.length < 2 || done.length < 2 || done.length !== sub.runs.length) return null;
+        done = done.slice().sort(function (x, y) { return x.result.servedTokens - y.result.servedTokens; });
+        var hi = done[done.length - 1].result.servedTokens;
+        var box = el('div', 'compare-strip'); box.appendChild(el('p', null, 'Served tokens, same task (lowest first):'));
+        var ol = el('ol');
+        done.forEach(function (r) {
+          var t = r.result.servedTokens, li = el('li');
+          li.appendChild(el('strong', null, labelOf(r.stack) + ' '));
+          li.appendChild(document.createTextNode(num(t) + ' tokens'));
+          li.appendChild(el('span', r.result.verdict === 'PASS' ? 'verdict pass' : 'verdict fail', ' ' + r.result.verdict));
+          li.appendChild(el('span', 'cell-sub', t === hi ? 'the highest served-token count here' : (t > 0 ? (hi / t).toFixed(1) + '\\u00d7 fewer served tokens than ' + labelOf(done[done.length - 1].stack) : 'no served tokens')));
+          ol.appendChild(li);
+        });
+        box.appendChild(ol);
+        return box;
+      }
       function render() {
         out.textContent = '';
         state.submissions.forEach(function (sub) {
-          var p = document.createElement('p'); p.className = 'queue-confirm';
-          var strong = document.createElement('strong'); strong.textContent = 'You selected: '; p.appendChild(strong);
+          var p = el('p', 'queue-confirm'); p.appendChild(el('strong', null, 'You selected: '));
           var n = sub.runs.length;
           p.appendChild(document.createTextNode(sub.selected.map(labelOf).join(', ') + ' \\u2014 ' + (sub.outcome === 'queued' ? n + (n === 1 ? ' run' : ' runs') + ' queued' : sub.message)));
-          if (sub.at) { p.appendChild(document.createTextNode(' ')); var t = document.createElement('span'); t.className = 'cell-sub'; t.textContent = sub.at.replace('T', ' ').replace(/\\.\\d+Z$/, 'Z'); p.appendChild(t); }
+          if (sub.at) { p.appendChild(document.createTextNode(' ')); p.appendChild(el('span', 'cell-sub', sub.at.replace('T', ' ').slice(0, 19) + 'Z')); }
           out.appendChild(p);
-          var ul = document.createElement('ul');
-          sub.runs.forEach(function (run) {
-            var li = document.createElement('li');
-            li.appendChild(document.createTextNode(labelOf(run.stack) + ': '));
-            var a = document.createElement('a'); a.href = run.receiptUrl; a.target = '_blank'; a.rel = 'noopener'; a.textContent = 'receipt ' + run.id.slice(0, 8); li.appendChild(a);
-            var s = document.createElement('span'); s.className = 'run-status muted'; s.setAttribute('data-id', run.id); s.textContent = run.status ? ' (' + run.status + ')' : ''; li.appendChild(s);
-            ul.appendChild(li);
-          });
-          if (n) out.appendChild(ul);
+          var list = el('div', 'run-cards');
+          sub.runs.forEach(function (run) { list.appendChild(card(run)); });
+          if (n) out.appendChild(list);
+          var cmp = strip(sub); if (cmp) out.appendChild(cmp);
         });
       }
+      // live runs poll the status endpoint; a run that has ended fetches its result once; polling stops
+      // when every card is final
+      var timer = null;
       function poll() {
-        var pending = 0;
-        state.submissions.forEach(function (sub) { if (sub.outcome !== 'queued') return; sub.runs.forEach(function (run) {
-          if (run.status && LIVE.indexOf(run.status) === -1) return;
-          pending++;
-          fetch('/api/jobs/' + encodeURIComponent(run.id), { cache: 'no-store' }).then(function (r) { return r.ok ? r.json() : null; }).then(function (j) {
-            if (!j || !j.status || j.status === run.status) return;
-            run.status = j.status; save();
-            var el = out.querySelector('.run-status[data-id="' + run.id + '"]'); if (el) el.textContent = ' (' + run.status + ')';
+        timer = null;
+        var open = [];
+        state.submissions.forEach(function (sub) { sub.runs.forEach(function (run) { if (!(run.result && run.result.final)) open.push(run); }); });
+        if (!open.length) return;
+        var waits = open.map(function (run) {
+          var ended = run.status && LIVE.indexOf(run.status) === -1;
+          var url = ended ? '/api/jobs/' + encodeURIComponent(run.id) + '/result' : '/api/jobs/' + encodeURIComponent(run.id);
+          return fetch(url, { cache: 'no-store' }).then(function (r) { return r.status === 404 ? { missing: true } : r.ok ? r.json() : null; }).then(function (j) {
+            if (!j) return;
+            if (ended) { run.result = j.missing ? { final: true, missing: true, verdict: 'FAIL' } : (j.final ? j : null); if (!j.final && j.status) run.status = j.status; return; }
+            if (j.missing) { run.status = 'ended'; return; }
+            if (j.status && j.status !== run.status) run.status = j.status;
           }).catch(function () {});
-        }); });
-        if (pending) setTimeout(poll, 10000);
+        });
+        Promise.all(waits).then(function () { save(); render(); if (!timer) timer = setTimeout(poll, 5000); });
       }
-      function restore() { load(); writeForm(state.form); render(); poll(); }
+      function start() { if (timer) clearTimeout(timer); timer = null; poll(); }
+      function restore() { load(); writeForm(state.form); render(); start(); }
       restore();
       window.addEventListener('pageshow', function (e) { if (e.persisted) restore(); });
       f.addEventListener('input', function (e) { if (e.target && e.target.id === 'key') return; state.form = readForm(); save(); });
@@ -343,7 +430,7 @@ export function renderRunPage() {
             var sub = { at: new Date().toISOString(), selected: form.stacks.slice(), outcome: s === 202 ? 'queued' : 'not queued',
               message: s === 202 ? '' : (s === 422 ? 'refused before launch: ' : 'not started: ') + (j.error || ('HTTP ' + s)),
               runs: items.map(function (q, i) { return { stack: q.stack || form.stacks[i] || '', id: q.jobId || q.id, receiptUrl: q.receiptUrl, status: s === 202 ? 'queued' : '' }; }) };
-            state.submissions.unshift(sub); save(); render(); poll();
+            state.submissions.unshift(sub); save(); render(); start();
             st.textContent = s === 202 ? 'Queued. Each receipt link shows the run\\u2019s live status until the receipt lands.' : (j.error || ('HTTP ' + s));
           })
           .catch(function (err) { st.textContent = 'Error: ' + err.message; });
