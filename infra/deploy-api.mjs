@@ -13,6 +13,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { DEFAULT_DAILY_CAP } from './api/intake.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const REGION = 'us-east-1';
@@ -47,7 +48,8 @@ log('code', key);
 execFileSync('aws', ['cloudformation', 'deploy', '--region', REGION, '--stack-name', 'mieruka-api', '--template-file', path.join(ROOT, 'infra', 'api.yaml'),
   '--capabilities', 'CAPABILITY_NAMED_IAM', '--tags', 'Project=mieruka', '--no-fail-on-empty-changeset',
   '--parameter-overrides', `CodeBucket=${out.RunBucketName}`, `CodeKey=${key}`, `IpSalt=${secrets.ipSalt}`,
-  `ProxySecretSha256=${sha256(secrets.proxySecret)}`, `OperatorTokenSha256=${sha256(secrets.operatorToken)}`], { stdio: 'inherit', env: AWS_ENV });
+  `ProxySecretSha256=${sha256(secrets.proxySecret)}`, `OperatorTokenSha256=${sha256(secrets.operatorToken)}`,
+  `DailyRunCap=${DEFAULT_DAILY_CAP}`], { stdio: 'inherit', env: AWS_ENV });   // explicit: a deploy keeps a parameter's previous value otherwise
 const api = JSON.parse(aws('cloudformation', 'describe-stacks', '--stack-name', 'mieruka-api')).Stacks[0].Outputs.find(o => o.OutputKey === 'ApiUrl').OutputValue;
 log('api url', api);
 fs.writeFileSync(path.join(os.homedir(), '.mieruka', 'api-url.txt'), api);

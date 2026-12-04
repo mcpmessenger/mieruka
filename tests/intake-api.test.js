@@ -115,14 +115,14 @@ describe('egress refusals before launch', () => {
 });
 
 describe('per-visitor daily run cap', () => {
-  test('each stack is one run; the run that would pass the cap is recorded as stopped with the cap named', async () => {
+  test('each stack is one run; the run that would pass the cap is recorded as limit-stopped with the cap named', async () => {
     const h = harness({ quota: 3 });
     expect((await h.call('POST', '/jobs', task())).statusCode).toBe(202);                  // 2 runs
     const r = await h.call('POST', '/jobs', task());                                        // 2 more: over 3
     expect(r.statusCode).toBe(429);
     expect(body(r).stoppedBy).toBe('per-visitor daily run cap (3 runs per day)');
     const rec = JSON.parse(h.store.get(`receipts/${body(r).receipts[0].id}.json`));
-    expect(rec).toMatchObject({ status: 'stopped', stoppedBy: 'per-visitor daily run cap (3 runs per day)' });
+    expect(rec).toMatchObject({ status: 'limit-stopped', limitStopped: true, stoppedBy: 'per-visitor daily run cap (3 runs per day)', reason: 'Stopped by the per-visitor daily run cap (3 runs per day) before the goal was reached.' });
     expect((await h.call('POST', '/jobs', task({ stacks: ['glazyr'] }))).statusCode).toBe(202);  // 1 more fits
     expect(h.queue).toHaveLength(3);
   });

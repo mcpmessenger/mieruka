@@ -11,6 +11,7 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import os from 'os';
+import crypto from 'crypto';
 import { createIntake } from '../infra/api/intake.mjs';
 import { renderRunPage, renderHostedReceipt, renderHostedPending, renderHostedIndex, failureSummary, queueExplanation, resultSummary, IN_FLIGHT_TEXT, RUN_STORE_KEY } from '../app/public/render-hosted.js';
 
@@ -39,7 +40,7 @@ function fakeDom(html) {
     Object.defineProperty(el, 'innerHTML', { get() { return el._html ?? ''; }, set(v) { el._html = String(v); el._text = undefined; el.children = []; } });
     return el;
   };
-  for (const m of html.matchAll(/<(input|textarea|select|div|span|form)\b([^>]*)>/g)) {
+  for (const m of html.matchAll(/<(input|textarea|select|div|span|form|p)\b([^>]*)>/g)) {
     const attrs = Object.fromEntries([...m[2].matchAll(/(\w[\w-]*)="([^"]*)"/g)].map(a => [a[1], a[2]]));
     const el = mk(m[1], attrs);
     if (/\bchecked\b/.test(m[2])) el.checked = true;
@@ -567,6 +568,122 @@ describe('inline results on /run', () => {
     const i = routes.findIndex(r => r.src === '^/api/jobs/([A-Za-z0-9-]{8,64})/result$');
     expect(routes[i]).toEqual({ src: '^/api/jobs/([A-Za-z0-9-]{8,64})/result$', methods: ['GET', 'HEAD'], dest: '/hosted?id=$1&format=result' });
     expect(i).toBeLessThan(routes.findIndex(r => r.status === 405));
+  });
+});
+
+// ── the per-visitor daily run cap: 50, shown as runs left, limit-stopped runs never measured ───────────
+describe('daily run cap: 50 per hashed IP per day', () => {
+  const KEY = 'sk-ant-api03-' + 'C'.repeat(60);
+  const sha = s => crypto.createHash('sha256').update(s).digest('hex');
+  function intakeWithCounter() {
+    const store = new Map(), counts = new Map(), queue = [];
+    let n = 0;
+    const handler = createIntake({
+      env: { IP_SALT: 'salt', PROXY_SECRET_SHA256: sha('proxy-secret') },                          // no DAILY_CAP: the default
+      put: async (k, b) => { store.set(k, b); }, get: async k => store.get(k) ?? null, list: async () => [],
+      send: async b => { queue.push(b); }, encrypt: async (p, ctx) => `ENC(${ctx.jobId})`,
+      bumpQuota: async (pk, k, max) => { const c = counts.get(pk) ?? 0; if (c + k > max) return false; counts.set(pk, c + k); return true; },
+      getQuota: async pk => counts.get(pk) ?? 0,
+      dispatch: async () => {}, lookup: async () => [{ address: '93.184.215.14', family: 4 }],
+      uuid: () => `00000000-0000-4000-8000-${String(++n).padStart(12, '0')}`, now: () => new Date('2026-12-04T12:00:00Z'), log: () => {},
+    });
+    const headers = ip => ({ 'x-mieruka-proxy': 'proxy-secret', 'x-mieruka-client-ip': ip });
+    const post = (ip, stacks = ['glazyr']) => handler({ requestContext: { http: { method: 'POST', sourceIp: '198.51.100.7' } }, rawPath: '/jobs', headers: headers(ip),
+      body: JSON.stringify({ url: 'https://httpbin.org/forms/post', goal: 'g', expected: { text: 't' }, stacks, provider: 'anthropic', apiKey: KEY }) });
+    const quota = async ip => JSON.parse((await handler({ requestContext: { http: { method: 'GET', sourceIp: '198.51.100.7' } }, rawPath: '/quota', headers: headers(ip) })).body).quota;
+    return { post, quota, store, counts, queue };
+  }
+
+  test('criterion 1: from a fresh identity, 50 runs in a day are accepted; the 51st is limit-stopped with the plain wording', async () => {
+    const h = intakeWithCounter();
+    for (let i = 0; i < 50; i++) expect((await h.post('203.0.113.50')).statusCode).toBe(202);
+    const r = await h.post('203.0.113.50');
+    expect(r.statusCode).toBe(429);
+    const b = JSON.parse(r.body);
+    expect(b).toMatchObject({ limitStopped: true, stoppedBy: 'per-visitor daily run cap (50 runs per day)' });
+    const rec = JSON.parse(h.store.get(`receipts/${b.receipts[0].id}.json`));
+    expect(rec).toMatchObject({ status: 'limit-stopped', limitStopped: true, reason: 'Stopped by the per-visitor daily run cap (50 runs per day) before the goal was reached.' });
+    expect(h.queue).toHaveLength(50);                                          // the 51st was never queued
+    const page = renderHostedReceipt(rec, b.receipts[0].id);
+    expect(page).toContain('Stopped by the per-visitor daily run cap (50 runs per day) before the goal was reached.');
+    expect(page).not.toContain('Why this run failed');
+    expect(page).toContain('LIMIT-STOPPED');
+    expect((await h.post('203.0.113.51')).statusCode).toBe(202);              // another visitor is unaffected
+  });
+
+  test('criterion 2: the runs-left figure is the enforced counter, before and after a run', async () => {
+    const h = intakeWithCounter();
+    expect(await h.quota('203.0.113.60')).toEqual({ limit: 50, used: 0, remaining: 50, day: '2026-12-04' });
+    const r = JSON.parse((await h.post('203.0.113.60', ['glazyr', 'playwright'])).body);
+    expect(r.quota).toEqual({ limit: 50, used: 2, remaining: 48, day: '2026-12-04' });
+    expect(await h.quota('203.0.113.60')).toEqual(r.quota);
+    const [pk] = [...h.counts.keys()];
+    expect(h.counts.get(pk)).toBe(50 - (await h.quota('203.0.113.60')).remaining);
+  });
+
+  test('criterion 2: /run shows "N of 50 runs left today" from the counter, and updates after a run', async () => {
+    let remaining = 50;
+    const fetchImpl = async (url, init) => {
+      if (url === '/api/quota') return { ok: true, status: 200, json: async () => ({ quota: { limit: 50, used: 50 - remaining, remaining } }) };
+      if (url === '/api/jobs' && init?.method === 'POST') { remaining -= 1; return { status: 202, ok: true, json: async () => ({ queued: [{ jobId: '00000000-0000-4000-8000-000000000201', stack: 'glazyr', receiptUrl: '/receipts/00000000-0000-4000-8000-000000000201' }], quota: { limit: 50, used: 50 - remaining, remaining } }) }; }
+      return { ok: true, status: 200, json: async () => ({ status: 'queued' }) };
+    };
+    const a = runPageScript({ storage: new Map(), fetchImpl });
+    for (let i = 0; i < 4; i++) await flush();
+    expect(a.dom.byId['runs-left'].textContent).toBe('50 of 50 runs left today');
+    const { byId } = a.dom;
+    byId.__stacks.forEach(b => { b.checked = b.value === 'glazyr'; });
+    byId.url.value = 'https://httpbin.org/forms/post'; byId.goal.value = 'g'; byId.etext.value = 't'; byId.key.value = KEY;
+    a.fire(byId.task, 'submit');
+    for (let i = 0; i < 6; i++) await flush();
+    expect(byId['runs-left'].textContent).toBe('49 of 50 runs left today');
+  });
+
+  test('criterion 3: a limit-stopped run appears in no comparison or edition data', async () => {
+    const limited = { kind: 'task', status: 'limit-stopped', limitStopped: true, stack: 'playwright', stoppedBy: 'per-visitor daily run cap (50 runs per day)', reason: 'Stopped by the per-visitor daily run cap (50 runs per day) before the goal was reached.',
+      task: { url: 'u', goal: 'g', expected: { text: 't' } }, receipt: { winner: 'none', stacks: [{ stack: 'playwright', status: 'INVALID', tokensTotal: 0, invalidReason: 'x', success: false }] }, results: [] };
+    const r = resultSummary(limited, 'x1234567');
+    expect(r).toMatchObject({ verdict: 'LIMIT-STOPPED', limitStopped: true, failed: false, servedTokens: null });
+    expect(r.failureHtml).toContain('Stopped by the per-visitor daily run cap (50 runs per day) before the goal was reached.');
+    // an older record (status "stopped", the 5-run cap named) is a limit too
+    expect(resultSummary({ ...limited, status: 'stopped', limitStopped: undefined, reason: undefined, stoppedBy: 'per-visitor daily run cap (5 runs per day)' }, 'y1234567').limitStopped).toBe(true);
+    // editions never carry one
+    const { editionRuns, renderEditionPage } = await import('../app/public/render-hosted.js');
+    const ed = { editionId: 'e', date: '2026-12-04', runs: [
+      { scenarioId: 's1', stack: 'glazyr', engine: 'legacy', status: 'done', tokensTotal: 876, success: true, receiptId: 'aaaaaaaa-1' },
+      { scenarioId: 's1', stack: 'playwright', engine: 'legacy', status: 'limit-stopped', tokensTotal: null, success: false, receiptId: 'bbbbbbbb-2', note: 'per-visitor daily run cap (50 runs per day)' }] };
+    expect(editionRuns(ed).map(x => x.stack)).toEqual(['glazyr']);
+    expect(renderEditionPage(ed)).not.toContain('bbbbbbbb');
+    // the /run comparison strip leaves it out (a one-measurement submission gets no strip at all)
+    const fetchImpl = async (url, init) => {
+      if (url === '/api/jobs' && init?.method === 'POST') return { status: 202, ok: true, json: async () => ({ queued: [{ jobId: 'aaaaaaaa-0000-4000-8000-000000000301', stack: 'glazyr', receiptUrl: '/receipts/aaaaaaaa-0000-4000-8000-000000000301' }, { jobId: 'aaaaaaaa-0000-4000-8000-000000000302', stack: 'playwright', receiptUrl: '/receipts/aaaaaaaa-0000-4000-8000-000000000302' }] }) };
+      if (url === '/api/quota') return { ok: false, status: 404, json: async () => ({}) };
+      const id = url.split('/')[3];
+      if (url.endsWith('/result')) return { ok: true, status: 200, json: async () => (id.endsWith('302') ? resultSummary(limited, id) : { id, final: true, verdict: 'PASS', stack: 'glazyr', servedTokens: 695, failed: false, failureHtml: '' }) };
+      return { ok: true, status: 200, json: async () => ({ status: 'done' }) };
+    };
+    const a = runPageScript({ storage: new Map(), fetchImpl });
+    const { byId } = a.dom;
+    byId.url.value = 'u'; byId.goal.value = 'g'; byId.etext.value = 't'; byId.key.value = KEY;
+    a.fire(byId.task, 'submit');
+    for (let i = 0; i < 6; i++) await flush();
+    for (let k = 0; k < 2; k++) { const t = a.timers.shift(); if (t) t(); for (let i = 0; i < 6; i++) await flush(); }
+    const walk = (n, cls) => { for (const c of n.children ?? []) { if (c.className === cls) return c; const r = walk(c, cls); if (r) return r; } return null; };
+    expect(walk(byId.queued, 'compare-strip')).toBeNull();
+    expect(walk(byId.queued, 'run-limit').innerHTML).toContain('Stopped by the per-visitor daily run cap (50 runs per day)');
+  });
+
+  test('the cap is 50 everywhere it is set or stated; the other guardrails are unchanged', async () => {
+    const { DEFAULT_DAILY_CAP } = await import('../infra/api/intake.mjs');
+    const { RUNS_PER_DAY } = await import('../app/public/render-hosted.js');
+    expect(DEFAULT_DAILY_CAP).toBe(50);
+    expect(RUNS_PER_DAY).toBe(DEFAULT_DAILY_CAP);
+    expect(fs.readFileSync(path.join(ROOT, 'infra', 'api.yaml'), 'utf8')).toMatch(/DailyRunCap: \{ Type: Number, Default: 50 \}/);
+    expect(fs.readFileSync(path.join(ROOT, 'infra', 'deploy-api.mjs'), 'utf8')).toMatch(/`DailyRunCap=\$\{DEFAULT_DAILY_CAP\}`/);
+    expect(renderRunPage()).toContain('50 runs per visitor per day');
+    const sup = fs.readFileSync(path.join(ROOT, 'infra', 'box', 'supervisor.mjs'), 'utf8');
+    expect(sup).toMatch(/task:\s+\{ wallClockMs: 10 \* 60_000, tokens: 200_000, maxTurns: 40 \}/);
+    expect(fs.readFileSync(path.join(ROOT, 'infra', 'compute.yaml'), 'utf8')).toMatch(/MaxConcurrentBoxes:\n\s+Type: Number\n\s+Default: 2/);
   });
 });
 

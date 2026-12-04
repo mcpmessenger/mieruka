@@ -11,7 +11,7 @@ Parameters:
   IpSalt: { Type: String, NoEcho: true }
   ProxySecretSha256: { Type: String }
   OperatorTokenSha256: { Type: String }
-  DailyRunCap: { Type: Number, Default: 5 }
+  DailyRunCap: { Type: Number, Default: 50 }
 
 Resources:
   ApiRole:
@@ -51,7 +51,7 @@ Resources:
                   - { B: !ImportValue mieruka-RunBucketName }
                 Condition: { StringLike: { 's3:prefix': ['receipts/*', 'jobs/*'] } }   # jobs/: the in-flight list on /hosted
               - Effect: Allow
-                Action: 'dynamodb:UpdateItem'
+                Action: ['dynamodb:UpdateItem', 'dynamodb:GetItem']   # GetItem: the runs-left line reads the same counter
                 Resource: !Sub
                   - 'arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${T}'
                   - { T: !ImportValue mieruka-QuotaTableName }

@@ -36,6 +36,11 @@ export default async function handler(req, res) {
       const r = await fetch(`${API}/jobs`, { method: 'POST', headers, body, signal: AbortSignal.timeout(25_000) });
       return send(res, r.status, await r.json().catch(() => ({ error: 'bad response from the intake' })));
     }
+    // the visitor's own runs-left count: the intake reads the same counter the daily cap enforces
+    if ((req.method === 'GET' || req.method === 'HEAD') && !id && url.searchParams.get('quota') === '1') {
+      const r = await fetch(`${API}/quota`, { headers, signal: AbortSignal.timeout(10_000) });
+      return send(res, r.status, await r.json().catch(() => ({ error: 'bad response from the intake' })));
+    }
     if ((req.method === 'GET' || req.method === 'HEAD') && id && ID_RE.test(id)) {
       const r = await fetch(`${API}/jobs/${id}`, { headers, signal: AbortSignal.timeout(10_000) });
       return send(res, r.status, await r.json().catch(() => ({ error: 'bad response from the intake' })));

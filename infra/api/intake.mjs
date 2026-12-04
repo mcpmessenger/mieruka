@@ -24,7 +24,12 @@ export const DISCLOSURE = 'Hosted runs load first-party resources only; cross-ho
 const ID_RE = /^[A-Za-z0-9-]{8,64}$/;
 export const IN_FLIGHT = ['queued', 'running', 'verifying'];
 export const ACTIVE_WINDOW_MS = 3 * 60 * 60_000;
-export const QUEUE_TIMEOUT_MINUTES = 45;   // the sweeper's QueueTimeoutMinutes (infra/compute.yaml)
+export const QUEUE_TIMEOUT_MINUTES = 45;
+export const DEFAULT_DAILY_CAP = 50;
+/** A run the per-visitor daily cap refused: not a stack failure, never scored, compared, totalled or put in an edition. */
+export const LIMIT_STOPPED = 'limit-stopped';
+export const dailyCapName = n => `per-visitor daily run cap (${n} runs per day)`;
+export const limitStoppedSentence = n => `Stopped by the ${dailyCapName(n)} before the goal was reached.`;   // the sweeper's QueueTimeoutMinutes (infra/compute.yaml)
 const sha256 = s => crypto.createHash('sha256').update(String(s)).digest('hex');
 const safeEqual = (a, b) => { const x = Buffer.from(String(a)), y = Buffer.from(String(b)); return x.length === y.length && crypto.timingSafeEqual(x, y); };
 
@@ -61,7 +66,7 @@ export function createIntake(deps) {
   const now = deps.now ?? (() => new Date());
   const uuid = deps.uuid ?? (() => crypto.randomUUID());
   const log = deps.log ?? (o => console.log(JSON.stringify(o)));
-  const dailyCap = Number(env.DAILY_CAP ?? 5);
+  const dailyCap = Number(env.DAILY_CAP ?? DEFAULT_DAILY_CAP);
 
   const record = (id, rec) => put(`receipts/${id}.json`, JSON.stringify(rec, null, 2));
   const unscoredRecord = (stack, job, model, status, reason, extra) => {
@@ -105,17 +110,17 @@ export function createIntake(deps) {
 
     // per-visitor daily run cap (each stack is one run), not applied to operator launches
     if (!operator) {
-      const proxied = env.PROXY_SECRET_SHA256 && h['x-mieruka-proxy'] && safeEqual(sha256(h['x-mieruka-proxy']), env.PROXY_SECRET_SHA256);
-      const ip = (proxied && h['x-mieruka-client-ip']) || event.requestContext?.http?.sourceIp || 'unknown';
       const day = now().toISOString().slice(0, 10);
-      const visitor = sha256(`${env.IP_SALT}|${ip}`);
+      const visitor = visitorOf(event, h);
       const ok = await bumpQuota(`${visitor}#${day}`, job.stacks.length, dailyCap, Math.floor(now().getTime() / 1000) + 2 * 86400);
       if (!ok) {
-        const cap = `per-visitor daily run cap (${dailyCap} runs per day)`;
+        // limit-stopped: not a stack failure; recorded so the visitor has a receipt, never scored or compared
+        const cap = dailyCapName(dailyCap);
+        const sentence = limitStoppedSentence(dailyCap);
         const ids = [];
-        for (const stack of job.stacks) { const { id, rec } = unscoredRecord(stack, job, model, 'stopped', `not started: ${cap} reached`, { stoppedBy: cap }); await record(id, rec); ids.push(id); }
+        for (const stack of job.stacks) { const { id, rec } = unscoredRecord(stack, job, model, LIMIT_STOPPED, sentence, { stoppedBy: cap, limitStopped: true, reason: sentence }); await record(id, rec); ids.push(id); }
         log({ route: 'POST /jobs', outcome: 'daily-cap', stacks: job.stacks.length });
-        return json(429, { error: `${cap} reached; try again tomorrow (UTC)`, stoppedBy: cap, receipts: ids.map(id => ({ id, receiptUrl: `/receipts/${id}` })) });
+        return json(429, { error: `${sentence} Try again tomorrow (UTC).`, stoppedBy: cap, limitStopped: true, quota: await quotaFor(event, h), receipts: ids.map(id => ({ id, receiptUrl: `/receipts/${id}` })) });
       }
     }
 
@@ -129,7 +134,22 @@ export function createIntake(deps) {
     }
     await dispatch().catch(() => {});   // the dispatcher also runs every minute
     log({ route: 'POST /jobs', outcome: 'queued', stacks: job.stacks.length, operator: Boolean(operator) });
-    return json(202, { queued: jobs, model, disclosure: DISCLOSURE });
+    return json(202, { queued: jobs, model, disclosure: DISCLOSURE, quota: await quotaFor(event, h) });
+  }
+
+  /** The visitor behind a request: the client IP the proxy vouches for, else the source IP; kept only as a salted hash. */
+  function visitorOf(event, h) {
+    const proxied = env.PROXY_SECRET_SHA256 && h['x-mieruka-proxy'] && safeEqual(sha256(h['x-mieruka-proxy']), env.PROXY_SECRET_SHA256);
+    const ip = (proxied && h['x-mieruka-client-ip']) || event.requestContext?.http?.sourceIp || 'unknown';
+    return sha256(`${env.IP_SALT}|${ip}`);
+  }
+
+  /** The same counter the cap enforces, read for the runs-left line on /run. */
+  async function quotaFor(event, h) {
+    if (!deps.getQuota) return null;
+    const day = now().toISOString().slice(0, 10);
+    const used = Math.max(0, Number(await deps.getQuota(`${visitorOf(event, h)}#${day}`)) || 0);
+    return { limit: dailyCap, used: Math.min(used, dailyCap), remaining: Math.max(0, dailyCap - used), day };
   }
 
   /**
@@ -169,6 +189,11 @@ export function createIntake(deps) {
           job.queueTimeoutMinutes = QUEUE_TIMEOUT_MINUTES;
         }
         return json(200, job);
+      }
+      if (path === '/quota') {
+        if (method !== 'GET') return json(405, { error: 'method not allowed' }, { allow: 'GET' });
+        const h = Object.fromEntries(Object.entries(event.headers ?? {}).map(([k, val]) => [k.toLowerCase(), val]));
+        return json(200, { quota: await quotaFor(event, h) });
       }
       if (path === '/receipts') return method === 'GET' ? json(200, { receipts: await list() }) : json(405, { error: 'method not allowed' }, { allow: 'GET' });
       m = path.match(/^\/receipts\/([^/]+)$/);

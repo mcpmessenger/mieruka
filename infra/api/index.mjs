@@ -2,7 +2,7 @@
 import { S3Client, PutObjectCommand, GetObjectCommand, ListObjectsV2Command } from '@aws-sdk/client-s3';
 import { SQSClient, SendMessageCommand } from '@aws-sdk/client-sqs';
 import { KMSClient, EncryptCommand } from '@aws-sdk/client-kms';
-import { DynamoDBClient, UpdateItemCommand } from '@aws-sdk/client-dynamodb';
+import { DynamoDBClient, UpdateItemCommand, GetItemCommand } from '@aws-sdk/client-dynamodb';
 import { LambdaClient, InvokeCommand } from '@aws-sdk/client-lambda';
 import { createIntake } from './intake.mjs';
 
@@ -43,6 +43,11 @@ export const handler = createIntake({
         ExpressionAttributeValues: { ':n': { N: String(n) }, ':e': { N: String(expiresAt) }, ':limit': { N: String(max - n) } } }));
       return true;
     } catch (e) { if (e.name === 'ConditionalCheckFailedException') return false; throw e; }
+  },
+  // the counter bumpQuota maintains, read without changing it (runs-left line on /run)
+  getQuota: async pk => {
+    const r = await ddb.send(new GetItemCommand({ TableName: env.TABLE, Key: { pk: { S: pk } }, ProjectionExpression: 'runs', ConsistentRead: true }));
+    return Number(r.Item?.runs?.N ?? 0);
   },
   dispatch: () => lambda.send(new InvokeCommand({ FunctionName: env.DISPATCHER_NAME, InvocationType: 'Event' })),
 });

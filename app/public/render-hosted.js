@@ -9,7 +9,7 @@ import { stackLabel } from './data.js';
 const HOSTED_NOTE = 'Hosted runs load first-party resources only; cross-host subresources are blocked by egress policy.';
 export const SCRIPTED_NOTE = 'Scripted scenarios make no model calls: each stack is driven by the harness\'s fixed script. The model named in a run record is the harness configuration default, not a model that ran.';
 export const CAP_NOTE = 'The token cap is checked after each tool call, so a run can finish up to one read past it.';
-const STATUS = { done: 'completed', stopped: 'stopped by a cap', invalid: 'refused before launch', failed: 'failed', running: 'running', queued: 'queued' };
+const STATUS = { done: 'completed', stopped: 'stopped by a cap', 'limit-stopped': 'not run: per-visitor daily run cap', invalid: 'refused before launch', failed: 'failed', running: 'running', queued: 'queued' };
 
 function versionsTable(v) {
   if (!v) return '';
@@ -50,7 +50,25 @@ const clipText = (s, n) => { const t = String(s ?? '').replace(/\s+/g, ' ').trim
  * The first screen of a failed receipt: what was expected, what was observed, and the one-line reason,
  * before the full detail. Every value comes from the record.
  */
+/**
+ * A run the per-visitor daily cap refused. Not a stack failure: it is never scored, compared, totalled
+ * or put in an edition. Older records (status "stopped", the cap named in stoppedBy) count too.
+ */
+export function isLimitStopped(rec) {
+  return rec?.status === 'limit-stopped' || rec?.limitStopped === true || /^per-visitor daily run cap\b/.test(String(rec?.stoppedBy ?? ''));
+}
+export const limitSentence = rec => rec.reason && /^Stopped by the per-visitor daily run cap/.test(rec.reason) ? rec.reason : `Stopped by the ${rec.stoppedBy ?? 'per-visitor daily run cap'} before the goal was reached.`;
+
+/** The first screen of a limit-stopped receipt: the plain sentence, nothing about the stack. */
+export function limitSummary(rec) {
+  return `<div class="limit-summary" role="note" style="border:1px solid var(--border);border-radius:6px;padding:.5rem .8rem;margin:.5rem 0 1rem">
+    <p style="margin:.2rem 0"><strong>Not run:</strong> ${esc(limitSentence(rec))}</p>
+    <p class="cell-sub">This is a limit, not a stack result: the run is not scored and appears in no comparison, total or edition.</p>
+  </div>`;
+}
+
 export function failureSummary(rec) {
+  if (isLimitStopped(rec)) return limitSummary(rec);
   if (!runFailed(rec)) return '';
   const v = rec.verifier, ev = v?.evidence ?? {};
   const exp = rec.task?.expected ?? {};
@@ -85,7 +103,7 @@ export function renderHostedReceipt(rec, id) {
   const result = rec.results?.[0];
   const v = rec.verifier;
   const statusLine = `${esc(STATUS[rec.status] ?? rec.status)}${rec.stoppedBy ? ` (${esc(rec.stoppedBy)})` : ''}`;
-  const verdict = rec.status === 'invalid' ? '<span class="fail">INVALID</span>' : v ? `<span class="${v.verdict === 'PASS' ? 'pass' : 'fail'}">${esc(v.verdict)}</span>` : '<span class="muted">none</span>';
+  const verdict = isLimitStopped(rec) ? '<span class="muted">LIMIT-STOPPED (not scored)</span>' : rec.status === 'invalid' ? '<span class="fail">INVALID</span>' : v ? `<span class="${v.verdict === 'PASS' ? 'pass' : 'fail'}">${esc(v.verdict)}</span>` : '<span class="muted">none</span>';
   const evidence = v?.evidence?.checks?.length ? `<ul>${v.evidence.checks.map(c => `<li>${esc(c.kind === 'text' ? `text "${c.expected}"` : `URL ${c.expected}`)}: ${c.found ? '<span class="pass">found</span>' : '<span class="fail">not found</span>'}${c.kind === 'url' ? ` (final URL ${esc(c.actual ?? 'unknown')})` : ''}${c.excerpt ? `<span class="cell-sub">…${esc(c.excerpt)}…</span>` : ''}</li>`).join('')}</ul>` : '';
   const task = rec.task ? `<h2>Task</h2><div class="table-wrap"><table class="receipt-table"><tbody>
       <tr><td>Start URL</td><td><code>${esc(rec.task.url)}</code></td></tr>
@@ -110,7 +128,7 @@ export function renderHostedReceipt(rec, id) {
     </div>
     ${s ? `<div class="table-wrap"><table class="receipt-table"><thead><tr><th>Stack</th><th class="num">Served tokens</th><th class="num">Latency</th><th>Result</th></tr></thead><tbody><tr>
       <td><strong>${esc(stackLabel(s.stack))}</strong></td><td class="num">${s.status === 'INVALID' ? 'not scored' : fmt(s.tokensTotal)}</td><td class="num">${fmt(s.latencyMs)} ms</td>
-      <td>${s.status === 'INVALID' ? '<span class="fail">INVALID</span>' : s.success ? '<span class="pass">PASS</span>' : '<span class="fail">FAIL</span>'}</td></tr>
+      <td>${isLimitStopped(rec) ? '<span class="muted">LIMIT-STOPPED</span>' : s.status === 'INVALID' ? '<span class="fail">INVALID</span>' : s.success ? '<span class="pass">PASS</span>' : '<span class="fail">FAIL</span>'}</td></tr>
       ${s.invalidReason ? `<tr><td colspan="4"><span class="cell-sub">Not scored: ${esc(s.invalidReason)}</span></td></tr>` : ''}</tbody></table></div>` : ''}
     ${task}
     ${v ? `<h2>Verifier</h2><p>${verdict} — ${esc(v.reason)}</p>${verifierMethod(v)}${evidence}${v.evidence?.pageExcerpt ? `<p class="note">Final page text (start, from the browser): <span class="cell-sub">${esc(v.evidence.pageExcerpt)}</span></p>` : ''}` : ''}
@@ -129,8 +147,13 @@ export function renderHostedReceipt(rec, id) {
  * A hosted edition: one dated set of operator runs on runner boxes (app/state/hosted-editions/<id>.json).
  * A separate dataset from the committed fixture (app/state/runs.json), never merged with it or compared with it.
  */
+/** An edition's runs, without any limit-stopped run (a limit is not a measurement). */
+export function editionRuns(ed) {
+  return (ed?.runs ?? []).filter(r => !(isLimitStopped(r) || /^per-visitor daily run cap\b/.test(String(r.note ?? ''))));
+}
+
 export function renderEditionPage(ed) {
-  const rows = ed.runs.map(r => `<tr><td>${esc(String(r.scenarioId).toUpperCase())}</td><td>${esc(stackLabel(r.stack))}</td><td>${esc(r.engine)}</td>
+  const rows = editionRuns(ed).map(r => `<tr><td>${esc(String(r.scenarioId).toUpperCase())}</td><td>${esc(stackLabel(r.stack))}</td><td>${esc(r.engine)}</td>
     <td class="num">${r.status === 'done' || r.tokensTotal != null ? fmt(r.tokensTotal) : '—'}</td><td class="num">${r.latencyMs != null ? `${fmt(r.latencyMs)} ms` : '—'}</td>
     <td>${r.success ? '<span class="pass">PASS</span>' : `<span class="fail">${r.status === 'done' ? 'FAIL' : esc(STATUS[r.status] ?? r.status)}</span>`}${r.note ? `<span class="cell-sub">${r.success ? '' : 'Reason: '}${esc(r.note)}</span>` : ''}</td>
     <td><a href="/receipts/${esc(r.receiptId)}"><code>${esc(String(r.receiptId).slice(0, 8))}</code></a></td></tr>`).join('');
@@ -244,11 +267,12 @@ export function endedSummary(job) {
  */
 export function resultSummary(rec, id) {
   const s = rec.receipt?.stacks?.[0] ?? null;
-  const invalid = rec.status === 'invalid' || s?.status === 'INVALID';
-  const failed = runFailed(rec);
+  const limited = isLimitStopped(rec);
+  const invalid = limited || rec.status === 'invalid' || s?.status === 'INVALID';
+  const failed = !limited && runFailed(rec);
   return {
-    id, status: rec.status, final: true,
-    verdict: invalid ? 'INVALID' : rec.verifier?.verdict ?? (failed ? 'FAIL' : 'PASS'),
+    id, status: rec.status, final: true, limitStopped: limited,
+    verdict: limited ? 'LIMIT-STOPPED' : invalid ? 'INVALID' : rec.verifier?.verdict ?? (failed ? 'FAIL' : 'PASS'),
     stack: s?.stack ?? rec.stack ?? null, stackLabel: stackLabel(s?.stack ?? rec.stack ?? ''),
     servedTokens: invalid ? null : (s?.tokensTotal ?? null),
     modelTokens: rec.agent?.modelUsage ? { input: rec.agent.modelUsage.input ?? 0, output: rec.agent.modelUsage.output ?? 0 } : null,
@@ -257,7 +281,7 @@ export function resultSummary(rec, id) {
     expected: rec.task?.expected ?? null,
     stoppedBy: rec.stoppedBy ?? null,
     failed,
-    failureHtml: failed ? failureSummary(rec) : '',
+    failureHtml: failed || limited ? failureSummary(rec) : '',
     receiptUrl: `/receipts/${id}`,
   };
 }
@@ -283,12 +307,14 @@ export function renderHostedNotFound(id) {
 }
 
 export const RUN_STORE_KEY = 'mieruka-run-v1';
+/** The per-visitor daily run cap as the run page states it (the intake's DEFAULT_DAILY_CAP; a test keeps them equal). */
+export const RUNS_PER_DAY = 50;
 
 export function renderRunPage() {
   return layout('Run a task', `
     <h1>Run a task</h1>
     <p class="subtitle">Give a start page, a goal and the end-state the finished page must show. An agent drives each chosen stack toward the goal with your model key; an independent check of the final page decides the verdict. Each stack is one run on its own disposable box, with its own receipt.</p>
-    <p class="note">${esc(HOSTED_NOTE)} Your key is encrypted for the run, used only in the runner's memory, and never stored, logged or shown. This page remembers your form and your receipt links in this browser only; it never stores the key. Caps per run: 200,000 tokens, 10 minutes. ${esc(CAP_NOTE)} Five runs per visitor per day.</p>
+    <p class="note">${esc(HOSTED_NOTE)} Your key is encrypted for the run, used only in the runner's memory, and never stored, logged or shown. This page remembers your form and your receipt links in this browser only; it never stores the key. Caps per run: 200,000 tokens, 10 minutes. ${esc(CAP_NOTE)} ${fmt(RUNS_PER_DAY)} runs per visitor per day (each stack is one run).</p>
     <form id="task" class="stack-form" autocomplete="off">
       <div class="field"><label for="url">Start URL</label><input id="url" type="text" required placeholder="Example: https://httpbin.org/forms/post" aria-describedby="url-hint"><span id="url-hint" class="cell-sub">The grey address is an example, not a value. Type your own start page.</span></div>
       <div class="field"><label for="goal">Goal</label><textarea id="goal" rows="2" required></textarea></div>
@@ -302,6 +328,7 @@ export function renderRunPage() {
       <div class="field"><label for="provider">Model provider</label><select id="provider"><option value="anthropic">Anthropic</option><option value="openai">OpenAI</option></select></div>
       <div class="field"><label for="key">API key</label><input id="key" type="password" required autocomplete="off" aria-describedby="key-note"><span id="key-note" class="cell-sub">Used in memory for this run only — never saved. See the <a href="/privacy">privacy policy</a>.</span></div>
       <div class="form-actions"><button type="submit" class="btn-primary">Queue the runs</button><span id="status" class="muted" role="status"></span></div>
+      <p id="runs-left" class="cell-sub" aria-live="polite"></p>
     </form>
     <div id="queued" aria-live="polite"></div>
     <script>
@@ -329,7 +356,7 @@ export function renderRunPage() {
         var res = run.result;
         if (res && res.final) {
           head.appendChild(document.createTextNode(' '));
-          head.appendChild(el('span', res.verdict === 'PASS' ? 'verdict pass' : 'verdict fail', res.verdict));
+          head.appendChild(el('span', res.verdict === 'PASS' ? 'verdict pass' : res.limitStopped ? 'verdict none' : 'verdict fail', res.verdict));
           c.appendChild(head);
           var dl = el('div', 'result-body');
           if (res.missing) row(dl, 'Result', 'no receipt is available for this run');
@@ -343,7 +370,7 @@ export function renderRunPage() {
           }
           c.appendChild(dl);
           // the same "Why this run failed" block the receipt page shows, rendered by the site from the receipt
-          if (res.failed && res.failureHtml) { var w = el('div', 'run-failure'); w.innerHTML = res.failureHtml; c.appendChild(w); }
+          if ((res.failed || res.limitStopped) && res.failureHtml) { var w = el('div', res.limitStopped ? 'run-limit' : 'run-failure'); w.innerHTML = res.failureHtml; c.appendChild(w); }
         } else {
           var s = el('span', 'run-status muted', run.status ? ' \\u2014 ' + (LIVE_TEXT[run.status] || run.status) : ''); s.setAttribute('data-id', run.id);
           head.appendChild(s); c.appendChild(head);
@@ -356,8 +383,10 @@ export function renderRunPage() {
       }
       // two or more stacks on one submission: served tokens side by side, lowest first, ratio vs the highest
       function strip(sub) {
-        var done = sub.runs.filter(function (r) { return r.result && r.result.final && typeof r.result.servedTokens === 'number'; });
-        if (sub.runs.length < 2 || done.length < 2 || done.length !== sub.runs.length) return null;
+        // limit-stopped runs are not measurements: they never enter the comparison
+        var runs = sub.runs.filter(function (r) { return !(r.result && r.result.limitStopped); });
+        var done = runs.filter(function (r) { return r.result && r.result.final && typeof r.result.servedTokens === 'number'; });
+        if (runs.length < 2 || done.length < 2 || done.length !== runs.length) return null;
         done = done.slice().sort(function (x, y) { return x.result.servedTokens - y.result.servedTokens; });
         var hi = done[done.length - 1].result.servedTokens;
         var box = el('div', 'compare-strip'); box.appendChild(el('p', null, 'Served tokens, same task (lowest first):'));
@@ -408,7 +437,10 @@ export function renderRunPage() {
         Promise.all(waits).then(function () { save(); render(); if (!timer) timer = setTimeout(poll, 5000); });
       }
       function start() { if (timer) clearTimeout(timer); timer = null; poll(); }
-      function restore() { load(); writeForm(state.form); render(); start(); }
+      // runs left today: the same counter the daily cap enforces, read through the site
+      function showQuota(q) { if (q && typeof q.remaining === 'number') $('runs-left').textContent = q.remaining + ' of ' + q.limit + ' runs left today'; }
+      function loadQuota() { fetch('/api/quota', { cache: 'no-store' }).then(function (r) { return r.ok ? r.json() : null; }).then(function (j) { if (j) showQuota(j.quota); }).catch(function () {}); }
+      function restore() { load(); writeForm(state.form); render(); start(); loadQuota(); }
       restore();
       window.addEventListener('pageshow', function (e) { if (e.persisted) restore(); });
       f.addEventListener('input', function (e) { if (e.target && e.target.id === 'key') return; state.form = readForm(); save(); });
@@ -428,9 +460,10 @@ export function renderRunPage() {
             var s = x[0], j = x[1], items = j.queued || j.receipts || [];
             if (!items.length) { st.textContent = j.error || ('HTTP ' + s); return; }
             var sub = { at: new Date().toISOString(), selected: form.stacks.slice(), outcome: s === 202 ? 'queued' : 'not queued',
-              message: s === 202 ? '' : (s === 422 ? 'refused before launch: ' : 'not started: ') + (j.error || ('HTTP ' + s)),
+              message: s === 202 ? '' : (s === 422 ? 'refused before launch: ' : s === 429 ? '' : 'not started: ') + (j.error || ('HTTP ' + s)),
               runs: items.map(function (q, i) { return { stack: q.stack || form.stacks[i] || '', id: q.jobId || q.id, receiptUrl: q.receiptUrl, status: s === 202 ? 'queued' : '' }; }) };
             state.submissions.unshift(sub); save(); render(); start();
+            if (j.quota) showQuota(j.quota); else loadQuota();
             st.textContent = s === 202 ? 'Queued. Each receipt link shows the run\\u2019s live status until the receipt lands.' : (j.error || ('HTTP ' + s));
           })
           .catch(function (err) { st.textContent = 'Error: ' + err.message; });
