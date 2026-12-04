@@ -37,6 +37,48 @@ export function verifierMethod(v) {
   return `<p class="note"><strong>Method:</strong> <code>v1: the stack's own read</code> — ${esc(v.method ?? '')}. This verdict is not comparable with verdicts by method page-state/v2, which read the final page from the browser itself.</p>`;
 }
 
+/** Did this run fail (not completed, or completed without a PASS)? */
+export function runFailed(rec) {
+  if (rec.status !== 'done') return true;
+  if (rec.verifier) return rec.verifier.verdict !== 'PASS';
+  return !(rec.results ?? []).length || (rec.results ?? []).some(r => !r.success);
+}
+
+const clipText = (s, n) => { const t = String(s ?? '').replace(/\s+/g, ' ').trim(); return t.length > n ? `${t.slice(0, n)}…` : t; };
+
+/**
+ * The first screen of a failed receipt: what was expected, what was observed, and the one-line reason,
+ * before the full detail. Every value comes from the record.
+ */
+export function failureSummary(rec) {
+  if (!runFailed(rec)) return '';
+  const v = rec.verifier, ev = v?.evidence ?? {};
+  const exp = rec.task?.expected ?? {};
+  const textCheck = (ev.checks ?? []).find(c => c.kind === 'text');
+  const observedText = textCheck?.found && textCheck.excerpt ? `…${clipText(textCheck.excerpt, 240)}…`
+    : ev.pageExcerpt ? clipText(ev.pageExcerpt, 240)
+    : v && !v.methodId ? 'not recorded (receipt from before method page-state/v2)'
+    : 'no page text was read';
+  const observedUrl = ev.finalUrl ?? (rec.status === 'invalid' ? 'none (refused before launch)' : 'none');
+  const scripted = !rec.task ? (rec.results ?? []).map(r => r._verifyReason ?? r._error).filter(Boolean)[0] : null;
+  const reason = clipText([
+    rec.status === 'invalid' ? (rec.error ?? rec.refusal ?? rec.receipt?.stacks?.[0]?.invalidReason ?? 'refused before launch') : null,
+    rec.stoppedBy ? `stopped by the ${rec.stoppedBy} before the goal was reached` : null,
+    rec.agent?.error ? `run error: ${rec.agent.error}` : rec.status === 'failed' && rec.error ? `run error: ${rec.error}` : null,
+    v?.reason ?? scripted ?? null,
+  ].filter(Boolean).filter((x, i, a) => a.indexOf(x) === i).join('; ') || 'the run did not complete', 400);
+  const row = (k, val) => `<tr><td><strong>${k}</strong></td><td>${val}</td></tr>`;
+  const code = s => s ? `<code>${esc(s)}</code>` : '<span class="muted">none given</span>';
+  return `<div class="failure-summary" role="note" style="border:1px solid #b3261e;border-radius:6px;padding:.5rem .8rem;margin:.5rem 0 1rem">
+    <p style="margin:.2rem 0 .4rem"><span class="fail"><strong>Why this run failed:</strong></span> ${esc(reason)}</p>
+    <div class="table-wrap"><table class="receipt-table"><tbody>
+      ${rec.task ? `${row('Expected text', code(exp.text))}${row('Expected URL', code(exp.url))}` : row('Expected', 'the scenario\'s scripted checks')}
+      ${row('Observed text', esc(observedText))}
+      ${row('Observed URL', ev.finalUrl ? `<code>${esc(observedUrl)}</code>` : esc(observedUrl))}
+    </tbody></table></div>
+  </div>`;
+}
+
 export function renderHostedReceipt(rec, id) {
   const r = rec.receipt;
   const s = r?.stacks?.[0];
@@ -56,6 +98,7 @@ export function renderHostedReceipt(rec, id) {
   const body = `
     <p class="muted"><a href="/hosted">&larr; Hosted runs</a></p>
     <h1>Hosted receipt</h1>
+    ${failureSummary(rec)}
     <p class="note">${esc(rec.disclosure ?? HOSTED_NOTE)} Hosted numbers are a separate dataset from the committed results and are not compared with them.</p>
     <div class="meta-row">
       <span><strong>Receipt:</strong> <code>${esc(id)}</code></span>
@@ -103,21 +146,81 @@ export function renderEditionPage(ed) {
   return layout(`Hosted edition ${ed.date}`, body, 'hosted', { sources: [] });
 }
 
-export function renderHostedIndex(list) {
-  const rows = list.map(x => `<tr><td><a href="/receipts/${esc(x.id)}"><code>${esc(x.id)}</code></a></td><td>${esc(String(x.lastModified ?? '').replace('T', ' ').replace(/\.\d+Z$/, 'Z'))}</td></tr>`).join('');
+
+export const IN_FLIGHT = ['queued', 'running', 'verifying'];
+export const IN_FLIGHT_TEXT = {
+  queued: 'Queued: waiting for a runner box.',
+  running: 'Running: the agent is driving the stack on a runner box.',
+  verifying: 'Verifying: the agent has stopped and the verifier is reading the final page.',
+};
+const when = s => esc(String(s ?? '').replace('T', ' ').replace(/\.\d+Z$/, 'Z'));
+
+/**
+ * /hosted: runs still in flight (with their status) above the recorded receipts. In-flight entries come
+ * from the job status records; each links to its receipt address, which shows the live status until
+ * the receipt lands.
+ */
+export function renderHostedIndex(list, active = []) {
+  const rows = list.map(x => `<tr><td><a href="/receipts/${esc(x.id)}"><code>${esc(x.id)}</code></a></td><td>${when(x.lastModified)}</td></tr>`).join('');
+  const live = active.map(j => `<tr><td><a href="/receipts/${esc(j.jobId)}"><code>${esc(j.jobId)}</code></a></td><td>${esc(j.stack ? stackLabel(j.stack) : j.kind ?? '')}${j.scenarioId && j.scenarioId !== 'task' ? ` (${esc(String(j.scenarioId).toUpperCase())})` : ''}</td><td><strong>${esc(j.status)}</strong></td><td>${when(j.updatedAt ?? j.startedAt ?? j.queuedAt)}</td></tr>`).join('');
   return layout('Hosted runs', `
     <h1>Hosted runs</h1>
     <p class="subtitle">Runs made on disposable runner boxes. ${esc(HOSTED_NOTE)} This is a separate dataset from the committed results.</p>
     <p><a class="btn-primary" href="/run">Run a task</a></p>
+    <h2>In flight</h2>
+    <div class="table-wrap"><table class="receipt-table" id="in-flight"><thead><tr><th>Run</th><th>Stack</th><th>Status</th><th>Since</th></tr></thead><tbody>${live || '<tr><td colspan="4" class="muted">No runs in flight.</td></tr>'}</tbody></table></div>
+    <h2>Recorded</h2>
     <div class="table-wrap"><table class="receipt-table"><thead><tr><th>Receipt</th><th>Recorded</th></tr></thead><tbody>${rows || '<tr><td colspan="2" class="muted">No hosted runs yet.</td></tr>'}</tbody></table></div>
+    ${active.length ? '<script>setTimeout(function () { location.reload(); }, 15000);</script><p class="note">This page refreshes every 15 seconds while runs are in flight.</p>' : ''}
   `, 'hosted', { sources: [] });
 }
+
+/** A receipt address whose job exists and has not finished: its live status, refreshing until the receipt lands. */
+export function renderHostedPending(job, id) {
+  const status = IN_FLIGHT.includes(job.status) ? job.status : 'queued';
+  return layout(`Run ${String(id).slice(0, 8)}: ${status}`, `
+    <p class="muted"><a href="/hosted">&larr; Hosted runs</a></p>
+    <h1>Run in progress</h1>
+    <p class="subtitle" id="run-status" data-status="${esc(status)}"><strong>${esc(IN_FLIGHT_TEXT[status])}</strong></p>
+    <div class="meta-row">
+      <span><strong>Run:</strong> <code>${esc(id)}</code></span>
+      ${job.stack ? `<span><strong>Stack:</strong> ${esc(stackLabel(job.stack))}</span>` : ''}
+      ${job.queuedAt ? `<span><strong>Queued:</strong> ${when(job.queuedAt)}</span>` : ''}
+      ${job.startedAt ? `<span><strong>Started:</strong> ${when(job.startedAt)}</span>` : ''}
+    </div>
+    <p class="note">The receipt replaces this page here, at the same address, when the run finishes. This page checks every 5 seconds; there is no need to reload.</p>
+    <script>
+    (function () {
+      var id = ${JSON.stringify(String(id))}, el = document.getElementById('run-status');
+      var text = ${JSON.stringify(IN_FLIGHT_TEXT)};
+      var live = ${JSON.stringify(IN_FLIGHT)};
+      function tick() {
+        fetch('/api/jobs/' + encodeURIComponent(id), { cache: 'no-store' })
+          .then(function (r) { return r.ok ? r.json() : null; })
+          .then(function (j) {
+            if (j && live.indexOf(j.status) === -1) { location.reload(); return; }
+            if (j && text[j.status] && el.getAttribute('data-status') !== j.status) { el.setAttribute('data-status', j.status); el.firstChild.textContent = text[j.status]; document.title = 'Run ' + id.slice(0, 8) + ': ' + j.status; }
+            setTimeout(tick, 5000);
+          })
+          .catch(function () { setTimeout(tick, 5000); });
+      }
+      setTimeout(tick, 5000);
+    })();
+    </script>
+  `, 'hosted', { sources: [] });
+}
+
+export function renderHostedNotFound(id) {
+  return layout('Not found', `<h1>Not found</h1><p>No run or receipt <code>${esc(id)}</code> exists.</p><p><a href="/hosted">Hosted runs</a></p>`, 'hosted', { sources: [] });
+}
+
+export const RUN_STORE_KEY = 'mieruka-run-v1';
 
 export function renderRunPage() {
   return layout('Run a task', `
     <h1>Run a task</h1>
     <p class="subtitle">Give a start page, a goal and the end-state the finished page must show. An agent drives each chosen stack toward the goal with your model key; an independent check of the final page decides the verdict. Each stack is one run on its own disposable box, with its own receipt.</p>
-    <p class="note">${esc(HOSTED_NOTE)} Your key is encrypted for the run, used only in the runner's memory, and never stored, logged or shown. Caps per run: 200,000 tokens, 10 minutes. ${esc(CAP_NOTE)} Five runs per visitor per day.</p>
+    <p class="note">${esc(HOSTED_NOTE)} Your key is encrypted for the run, used only in the runner's memory, and never stored, logged or shown. This page remembers your form and your receipt links in this browser only; it never stores the key. Caps per run: 200,000 tokens, 10 minutes. ${esc(CAP_NOTE)} Five runs per visitor per day.</p>
     <form id="task" class="stack-form" autocomplete="off">
       <div class="field"><label for="url">Start URL</label><input id="url" type="text" required placeholder="https://httpbin.org/forms/post"></div>
       <div class="field"><label for="goal">Goal</label><textarea id="goal" rows="2" required></textarea></div>
@@ -131,34 +234,82 @@ export function renderRunPage() {
       <div class="field"><label for="key">API key</label><input id="key" type="password" required autocomplete="off"></div>
       <div class="form-actions"><button type="submit" class="btn-primary">Queue the runs</button><span id="status" class="muted" role="status"></span></div>
     </form>
-    <div id="queued"></div>
+    <div id="queued" aria-live="polite"></div>
     <script>
     (function () {
+      var STORE = ${JSON.stringify(RUN_STORE_KEY)}, FIELDS = ['url', 'goal', 'etext', 'eurl', 'provider'];
+      var LIVE = ${JSON.stringify(IN_FLIGHT)};
       var f = document.getElementById('task'), st = document.getElementById('status'), out = document.getElementById('queued');
+      var $ = function (id) { return document.getElementById(id); };
+      var boxes = function () { return Array.prototype.slice.call(document.querySelectorAll('input[name=stack]')); };
+      var labelOf = function (v) { var b = boxes().filter(function (x) { return x.value === v; })[0]; return b ? b.parentNode.textContent.trim() : v; };
+      var state = { form: null, submissions: [] };
+      // the stored state: form fields, chosen stacks and this visitor's own receipt links. Never the key.
+      function load() { try { var s = JSON.parse(localStorage.getItem(STORE) || 'null'); if (s && typeof s === 'object') state = { form: s.form || null, submissions: Array.isArray(s.submissions) ? s.submissions : [] }; } catch (e) {} }
+      function save() { try { localStorage.setItem(STORE, JSON.stringify({ form: state.form, submissions: state.submissions.slice(0, 10) })); } catch (e) {} }
+      function readForm() { var o = {}; FIELDS.forEach(function (k) { o[k] = $(k).value; }); o.stacks = boxes().filter(function (b) { return b.checked; }).map(function (b) { return b.value; }); return o; }
+      function writeForm(o) { if (!o) return; FIELDS.forEach(function (k) { if (typeof o[k] === 'string') $(k).value = o[k]; }); if (Array.isArray(o.stacks)) boxes().forEach(function (b) { b.checked = o.stacks.indexOf(b.value) !== -1; }); }
+      function render() {
+        out.textContent = '';
+        state.submissions.forEach(function (sub) {
+          var p = document.createElement('p'); p.className = 'queue-confirm';
+          var strong = document.createElement('strong'); strong.textContent = 'You selected: '; p.appendChild(strong);
+          var n = sub.runs.length;
+          p.appendChild(document.createTextNode(sub.selected.map(labelOf).join(', ') + ' \\u2014 ' + (sub.outcome === 'queued' ? n + (n === 1 ? ' run' : ' runs') + ' queued' : sub.message)));
+          if (sub.at) { var t = document.createElement('span'); t.className = 'cell-sub'; t.textContent = sub.at.replace('T', ' ').replace(/\\.\\d+Z$/, 'Z'); p.appendChild(t); }
+          out.appendChild(p);
+          var ul = document.createElement('ul');
+          sub.runs.forEach(function (run) {
+            var li = document.createElement('li');
+            li.appendChild(document.createTextNode(labelOf(run.stack) + ': '));
+            var a = document.createElement('a'); a.href = run.receiptUrl; a.target = '_blank'; a.rel = 'noopener'; a.textContent = 'receipt ' + run.id.slice(0, 8); li.appendChild(a);
+            var s = document.createElement('span'); s.className = 'run-status muted'; s.setAttribute('data-id', run.id); s.textContent = run.status ? ' (' + run.status + ')' : ''; li.appendChild(s);
+            ul.appendChild(li);
+          });
+          if (n) out.appendChild(ul);
+        });
+      }
+      function poll() {
+        var pending = 0;
+        state.submissions.forEach(function (sub) { if (sub.outcome !== 'queued') return; sub.runs.forEach(function (run) {
+          if (run.status && LIVE.indexOf(run.status) === -1) return;
+          pending++;
+          fetch('/api/jobs/' + encodeURIComponent(run.id), { cache: 'no-store' }).then(function (r) { return r.ok ? r.json() : null; }).then(function (j) {
+            if (!j || !j.status || j.status === run.status) return;
+            run.status = j.status; save();
+            var el = out.querySelector('.run-status[data-id="' + run.id + '"]'); if (el) el.textContent = ' (' + run.status + ')';
+          }).catch(function () {});
+        }); });
+        if (pending) setTimeout(poll, 10000);
+      }
+      function restore() { load(); writeForm(state.form); render(); poll(); }
+      restore();
+      window.addEventListener('pageshow', function (e) { if (e.persisted) restore(); });
+      f.addEventListener('input', function (e) { if (e.target && e.target.id === 'key') return; state.form = readForm(); save(); });
+      f.addEventListener('change', function (e) { if (e.target && e.target.id === 'key') return; state.form = readForm(); save(); });
       f.addEventListener('submit', function (e) {
         e.preventDefault();
-        var v = function (id) { return document.getElementById(id).value.trim(); };
-        var stacks = Array.prototype.slice.call(document.querySelectorAll('input[name=stack]:checked')).map(function (x) { return x.value; });
-        var body = { url: v('url'), goal: v('goal'), expected: {}, stacks: stacks, provider: v('provider'), apiKey: document.getElementById('key').value };
+        var form = readForm(), v = function (k) { return form[k].trim(); };
+        var body = { url: v('url'), goal: v('goal'), expected: {}, stacks: form.stacks, provider: v('provider'), apiKey: $('key').value };
         if (v('etext')) body.expected.text = v('etext');
         if (v('eurl')) body.expected.url = v('eurl');
-        st.textContent = 'Sending…';
+        state.form = form; save();
+        st.textContent = 'Sending\\u2026';
         fetch('/api/jobs', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
           .then(function (r) { return r.json().then(function (j) { return [r.status, j]; }); })
           .then(function (x) {
-            document.getElementById('key').value = '';
-            var s = x[0], j = x[1];
-            var list = (j.queued || j.receipts || []).map(function (q) { return '<li><a href="' + (q.receiptUrl) + '">' + (q.stack || q.id) + '</a></li>'; }).join('');
-            st.textContent = s === 202 ? 'Queued. Each receipt appears at its link when the run is done (a few minutes).' : (j.error || ('HTTP ' + s));
-            out.innerHTML = list ? '<ul>' + list + '</ul>' : '';
+            $('key').value = ''; body.apiKey = '';
+            var s = x[0], j = x[1], items = j.queued || j.receipts || [];
+            if (!items.length) { st.textContent = j.error || ('HTTP ' + s); return; }
+            var sub = { at: new Date().toISOString(), selected: form.stacks.slice(), outcome: s === 202 ? 'queued' : 'not queued',
+              message: s === 202 ? '' : (s === 422 ? 'refused before launch: ' : 'not started: ') + (j.error || ('HTTP ' + s)),
+              runs: items.map(function (q, i) { return { stack: q.stack || form.stacks[i] || '', id: q.jobId || q.id, receiptUrl: q.receiptUrl, status: s === 202 ? 'queued' : '' }; }) };
+            state.submissions.unshift(sub); save(); render(); poll();
+            st.textContent = s === 202 ? 'Queued. Each receipt link shows the run\\u2019s live status until the receipt lands.' : (j.error || ('HTTP ' + s));
           })
           .catch(function (err) { st.textContent = 'Error: ' + err.message; });
       });
     })();
     </script>
   `, 'run', { sources: [] });
-}
-
-export function renderHostedNotFound(id) {
-  return layout('Not found', `<h1>Not found</h1><p>No receipt <code>${esc(id)}</code> is recorded${/^[0-9a-f-]{36}$/.test(id) ? ' yet. A queued or running task gets its receipt here when the run finishes; reload in a minute' : ''}.</p><p><a href="/hosted">Hosted runs</a></p>`, 'hosted', { sources: [] });
 }

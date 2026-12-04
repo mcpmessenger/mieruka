@@ -46,7 +46,7 @@ Resources:
                 Resource: !Sub
                   - 'arn:aws:s3:::${B}'
                   - { B: !ImportValue mieruka-RunBucketName }
-                Condition: { StringLike: { 's3:prefix': ['receipts/*'] } }
+                Condition: { StringLike: { 's3:prefix': ['receipts/*', 'jobs/*'] } }   # jobs/: the in-flight list on /hosted
               - Effect: Allow
                 Action: 'dynamodb:UpdateItem'
                 Resource: !Sub

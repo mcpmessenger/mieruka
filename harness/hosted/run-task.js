@@ -40,7 +40,10 @@ async function readStdin() {
   return Buffer.concat(chunks).toString('utf8').trim();
 }
 
-export async function runTask(job, apiKey) {
+/** The line the supervisor watches for to mark the job "verifying" (the agent has stopped; the verifier reads the page). */
+export const PHASE_VERIFYING = 'MIERUKA-PHASE verifying';
+
+export async function runTask(job, apiKey, { onPhase } = {}) {
   const startedMs = Date.now();
   const served = createCounter({ cap: job.caps.tokens * 2 });   // hard backstop; the agent stops at caps.tokens first
   const verification = createCounter({ cap: null });
@@ -51,6 +54,7 @@ export async function runTask(job, apiKey) {
   const drive = async (session, readPageState) => {
     agent = await runTaskAgent({ session, counter: sw, provider: job.provider, model: job.model, apiKey, goal: job.goal, startUrl: job.url, caps: job.caps });
     sw.use(verification);
+    try { onPhase?.('verifying'); } catch { /* status reporting never affects the run */ }
     try { pageState = await readPageState(); } catch (e) { pageStateError = e.message; }
     sw.use(served);
   };
@@ -93,7 +97,7 @@ if (process.argv[1] && process.argv[1].endsWith('run-task.js')) {
   const job = JSON.parse(fs.readFileSync(jobFile, 'utf8'));
   const key = await readStdin();
   let out;
-  try { out = await runTask(job, key); }
+  try { out = await runTask(job, key, { onPhase: p => { if (p === 'verifying') process.stdout.write(`${PHASE_VERIFYING}\n`); } }); }
   catch (e) { out = { error: redact(e.message, key) }; }
   fs.writeFileSync(outFile, JSON.stringify(out, null, 2));
   freeEncoder();

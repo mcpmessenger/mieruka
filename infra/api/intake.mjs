@@ -22,6 +22,8 @@ import { invalidStackReceipt } from '../../harness/intake.js';
 export const TASK_STACKS = ['playwright', 'glazyr', 'axtree'];
 export const DISCLOSURE = 'Hosted runs load first-party resources only; cross-host subresources are blocked by egress policy.';
 const ID_RE = /^[A-Za-z0-9-]{8,64}$/;
+export const IN_FLIGHT = ['queued', 'running', 'verifying'];
+export const ACTIVE_WINDOW_MS = 3 * 60 * 60_000;
 const sha256 = s => crypto.createHash('sha256').update(String(s)).digest('hex');
 const safeEqual = (a, b) => { const x = Buffer.from(String(a)), y = Buffer.from(String(b)); return x.length === y.length && crypto.timingSafeEqual(x, y); };
 
@@ -129,11 +131,28 @@ export function createIntake(deps) {
     return json(202, { queued: jobs, model, disclosure: DISCLOSURE });
   }
 
+  /**
+   * Jobs still in flight (queued, running, verifying), for /hosted. Only records changed in the last
+   * ACTIVE_WINDOW_MS are considered: a box is destroyed within 35 minutes, and a job queued longer than
+   * the window is shown by its own status page, not here. Each entry carries public fields only.
+   */
+  async function activeJobs() {
+    if (!deps.listJobs) return [];
+    const recent = (await deps.listJobs(now().getTime() - ACTIVE_WINDOW_MS)).slice(0, 100);
+    const docs = await Promise.all(recent.map(async o => { try { return JSON.parse(await get(`jobs/${o.id}.json`) ?? 'null'); } catch { return null; } }));
+    return docs.filter(d => d && IN_FLIGHT.includes(d.status) && ID_RE.test(d.jobId ?? ''))
+      .map(d => ({ jobId: d.jobId, kind: d.kind ?? null, status: d.status, stack: d.stack ?? null, scenarioId: d.scenarioId ?? null, queuedAt: d.queuedAt ?? null, startedAt: d.startedAt ?? null, updatedAt: d.updatedAt ?? null }));
+  }
+
   return async function handler(event) {
     const method = event.requestContext?.http?.method ?? 'GET';
     const path = (event.rawPath ?? '/').replace(/\/+$/, '') || '/';
     try {
-      if (path === '/jobs') return method === 'POST' ? await postJobs(event) : json(405, { error: 'method not allowed' }, { allow: 'POST' });
+      if (path === '/jobs') {
+        if (method === 'POST') return await postJobs(event);
+        if (method === 'GET') return json(200, { jobs: await activeJobs() });
+        return json(405, { error: 'method not allowed' }, { allow: 'GET, POST' });
+      }
       let m = path.match(/^\/jobs\/([^/]+)$/);
       if (m) {
         if (method !== 'GET') return json(405, { error: 'method not allowed' }, { allow: 'GET' });

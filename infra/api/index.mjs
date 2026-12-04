@@ -21,6 +21,18 @@ export const handler = createIntake({
     return (r.Contents ?? []).map(o => ({ id: o.Key.slice('receipts/'.length).replace(/\.json$/, ''), lastModified: o.LastModified }))
       .sort((a, b) => String(b.lastModified).localeCompare(String(a.lastModified))).slice(0, 200);
   },
+  // job status records changed since `sinceMs` (newest first): the candidates for the in-flight list
+  listJobs: async sinceMs => {
+    const out = [];
+    let token;
+    for (let page = 0; page < 20; page++) {
+      const r = await s3.send(new ListObjectsV2Command({ Bucket: env.BUCKET, Prefix: 'jobs/', MaxKeys: 1000, ContinuationToken: token }));
+      for (const o of r.Contents ?? []) if (new Date(o.LastModified).getTime() >= sinceMs) out.push({ id: o.Key.slice('jobs/'.length).replace(/\.json$/, ''), lastModified: o.LastModified });
+      if (!r.IsTruncated) break;
+      token = r.NextContinuationToken;
+    }
+    return out.sort((a, b) => String(b.lastModified).localeCompare(String(a.lastModified)));
+  },
   send: MessageBody => sqs.send(new SendMessageCommand({ QueueUrl: env.QUEUE_URL, MessageBody })),
   encrypt: async (plaintext, context) => Buffer.from((await kms.send(new EncryptCommand({ KeyId: env.KMS_KEY_ARN, Plaintext: Buffer.from(plaintext, 'utf8'), EncryptionContext: context }))).CiphertextBlob).toString('base64'),
   bumpQuota: async (pk, n, max, expiresAt) => {

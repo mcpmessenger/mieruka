@@ -75,7 +75,8 @@ describe('job flow', () => {
   });
   test('only POST /jobs writes; other methods are 405 and unknown paths 404', async () => {
     const h = harness();
-    expect((await h.call('GET', '/jobs')).statusCode).toBe(405);
+    expect((await h.call('GET', '/jobs')).statusCode).toBe(200);        // the in-flight list (read-only)
+    expect((await h.call('PUT', '/jobs')).statusCode).toBe(405);
     expect((await h.call('DELETE', '/jobs/00000000-0000-4000-8000-000000000001')).statusCode).toBe(405);
     expect((await h.call('PUT', '/receipts/00000000-0000-4000-8000-000000000001')).statusCode).toBe(405);
     expect((await h.call('GET', '/stacks')).statusCode).toBe(404);

@@ -78,7 +78,10 @@ function installEgress(allow, cfg) {
 }
 
 /** Run a command as the runner user under a wall-clock cap. Resolves { code, stdout, stderr, killedBy }. */
-function runAsRunner(args, { timeoutMs, env = {}, input = null }) {
+/** Set in main(): rewrites jobs/<id>.json with a new in-flight status (e.g. "verifying"). */
+let setJobStatus = async () => {};
+
+function runAsRunner(args, { timeoutMs, env = {}, input = null, onStdout = null }) {
   const { uid, gid } = runnerIds();
   return new Promise(resolve => {
     const child = spawn(args[0], args.slice(1), {
@@ -95,7 +98,7 @@ function runAsRunner(args, { timeoutMs, env = {}, input = null }) {
     });
     if (input) { child.stdin.end(input); }
     let stdout = '', stderr = '', killedBy = null;
-    child.stdout.on('data', d => { stdout += d; process.stdout.write(d); });
+    child.stdout.on('data', d => { stdout += d; process.stdout.write(d); try { onStdout?.(stdout); } catch { /* never affects the run */ } });
     child.stderr.on('data', d => { stderr += d; process.stderr.write(d); });
     const timer = setTimeout(() => { killedBy = `wall-clock cap (${Math.round(timeoutMs / 60000)} min)`; try { process.kill(-child.pid, 'SIGKILL'); } catch { child.kill('SIGKILL'); } }, timeoutMs);
     child.on('close', code => { clearTimeout(timer); resolve({ code, stdout, stderr, killedBy }); });
@@ -216,7 +219,10 @@ async function jobTask(job, cfg) {
   const spec = { jobId: job.jobId, stack: job.stack, url: job.url, goal: job.goal, expected: job.expected, provider: job.provider, model: job.model, caps: { tokens: cap.tokens, wallClockMs: cap.wallClockMs, maxTurns: cap.maxTurns } };
   fs.writeFileSync(jobFile, JSON.stringify(spec)); fs.chownSync(jobFile, uid, gid);
   fs.writeFileSync(outFile, ''); fs.chownSync(outFile, uid, gid);
-  const r = await runAsRunner(['node', 'harness/hosted/run-task.js', jobFile, outFile], { timeoutMs: cap.wallClockMs + 90_000, input: keyBuf });
+  // the task runner prints a phase line when the agent has stopped and the verifier reads the page
+  let verifying = false;
+  const onStdout = all => { if (!verifying && all.includes('MIERUKA-PHASE verifying')) { verifying = true; setJobStatus('verifying').catch(e => log('status update failed:', e.message)); } };
+  const r = await runAsRunner(['node', 'harness/hosted/run-task.js', jobFile, outFile], { timeoutMs: cap.wallClockMs + 90_000, input: keyBuf, onStdout });
   keyBuf.fill(0);
   const refused = egressRefusals();
   log('egress refusals:', JSON.stringify(refused));
@@ -278,7 +284,11 @@ async function main() {
   if (!/^[A-Za-z0-9-]{8,64}$/.test(job.jobId ?? '')) { log('malformed job id; dropping message'); await sqs.send(new DeleteMessageCommand({ QueueUrl: cfg.queueUrl, ReceiptHandle: msg.ReceiptHandle })); return; }
   const startedAt = new Date().toISOString();
   log('job', job.jobId, 'kind', job.kind, job.scenarioId ?? '', job.engine ?? '');
-  await put(`jobs/${job.jobId}.json`, JSON.stringify({ jobId: job.jobId, kind: job.kind, status: 'running', startedAt, box }));
+  // in-flight status record: named fields only (never the message itself, which carries the key ciphertext)
+  const inFlight = status => JSON.stringify({ jobId: job.jobId, kind: job.kind, status, stack: job.stack ?? null, scenarioId: job.scenarioId ?? null, engine: job.engine ?? null, edition: job.edition ?? null, startedAt, updatedAt: new Date().toISOString(), box });
+  let pendingStatus = Promise.resolve();
+  setJobStatus = status => (pendingStatus = put(`jobs/${job.jobId}.json`, inFlight(status)));
+  await put(`jobs/${job.jobId}.json`, inFlight('running'));
 
   let outcome;
   const cap = CAPS[job.kind];
@@ -296,7 +306,8 @@ async function main() {
   };
   const receiptKey = outcome.runId && outcome.receipt ? outcome.runId : job.jobId;
   await put(`receipts/${receiptKey}.json`, JSON.stringify(record, null, 2));
-  await put(`jobs/${job.jobId}.json`, JSON.stringify({ jobId: job.jobId, kind: job.kind, status: outcome.status, receiptId: receiptKey, startedAt, finishedAt: record.finishedAt, box, error: outcome.error ?? null, stoppedBy: outcome.stoppedBy ?? null }));
+  await pendingStatus.catch(() => {});                 // an in-flight status write never lands after the final one
+  await put(`jobs/${job.jobId}.json`, JSON.stringify({ jobId: job.jobId, kind: job.kind, status: outcome.status, stack: job.stack ?? null, receiptId: receiptKey, startedAt, finishedAt: record.finishedAt, box, error: outcome.error ?? null, stoppedBy: outcome.stoppedBy ?? null }));
   await sqs.send(new DeleteMessageCommand({ QueueUrl: cfg.queueUrl, ReceiptHandle: msg.ReceiptHandle }));
   log('done:', outcome.status, 'receipt', receiptKey);
   await put(`logs/${job.jobId}/supervisor.log`, logLines.join('\n') + '\n', 'text/plain');
