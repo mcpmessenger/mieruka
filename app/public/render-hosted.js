@@ -256,7 +256,7 @@ export function renderRunPage() {
           var strong = document.createElement('strong'); strong.textContent = 'You selected: '; p.appendChild(strong);
           var n = sub.runs.length;
           p.appendChild(document.createTextNode(sub.selected.map(labelOf).join(', ') + ' \\u2014 ' + (sub.outcome === 'queued' ? n + (n === 1 ? ' run' : ' runs') + ' queued' : sub.message)));
-          if (sub.at) { var t = document.createElement('span'); t.className = 'cell-sub'; t.textContent = sub.at.replace('T', ' ').replace(/\\.\\d+Z$/, 'Z'); p.appendChild(t); }
+          if (sub.at) { p.appendChild(document.createTextNode(' ')); var t = document.createElement('span'); t.className = 'cell-sub'; t.textContent = sub.at.replace('T', ' ').replace(/\\.\\d+Z$/, 'Z'); p.appendChild(t); }
           out.appendChild(p);
           var ul = document.createElement('ul');
           sub.runs.forEach(function (run) {
