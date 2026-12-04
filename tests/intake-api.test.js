@@ -65,13 +65,12 @@ describe('job flow', () => {
     for (const [over, re] of cases) { const r = await h.call('POST', '/jobs', task(over)); expect(r.statusCode).toBe(400); expect(body(r).error).toMatch(re); }
     expect(h.queue).toHaveLength(0);
   });
-  test('model choice is operator-only in this phase', async () => {
+  test('a visitor may choose any model the provider offers (the list in providers.js); others are refused for everyone', async () => {
     const h = harness();
-    expect((await h.call('POST', '/jobs', task({ model: 'claude-haiku-4-5-20251001' }))).statusCode).toBe(403);
-    const r = await h.call('POST', '/jobs', task({ model: 'claude-haiku-4-5-20251001', stacks: ['playwright'] }), { 'x-mieruka-operator': OPERATOR });
+    const r = await h.call('POST', '/jobs', task({ model: 'claude-haiku-5-5', stacks: ['playwright'] }));
     expect(r.statusCode).toBe(202);
-    expect(JSON.parse(h.queue[0]).model).toBe('claude-haiku-4-5-20251001');
-    expect((await h.call('POST', '/jobs', task({ model: 'x' }), { 'x-mieruka-operator': 'wrong' })).statusCode).toBe(403);
+    expect(JSON.parse(h.queue[0]).model).toBe('claude-haiku-5-5');
+    expect((await h.call('POST', '/jobs', task({ model: 'claude-haiku-4-5-20251001' }), { 'x-mieruka-operator': OPERATOR })).statusCode).toBe(400);
   });
   test('only POST /jobs writes; other methods are 405 and unknown paths 404', async () => {
     const h = harness();

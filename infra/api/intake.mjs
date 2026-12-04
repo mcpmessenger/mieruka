@@ -10,13 +10,14 @@
  * held only in this function's memory for the request. It is never written to S3, a log or a response.
  * A target that is private, loopback or link-local (or resolves to one) is refused before anything is
  * queued, and the refusal is recorded as an INVALID receipt for each requested stack.
- * Guardrails here: per-visitor daily run cap (hashed IP), and an operator-only model override.
+ * Guardrails here: per-visitor daily run cap (hashed IP), and the model list (harness/hosted/providers.js MODELS):
+ * a job names one of its provider's offered models, or none (the provider default).
  * The per-run token and wall-clock caps and the concurrent-box cap are enforced on the box and by the
  * dispatcher.
  */
 import crypto from 'crypto';
 import { checkTarget, TargetRefused } from '../../harness/hosted/targets.js';
-import { DEFAULT_MODELS, keyShapeProblem, PROVIDERS, redact } from '../../harness/hosted/providers.js';
+import { keyShapeProblem, PROVIDERS, redact, resolveModel, publicModelList } from '../../harness/hosted/providers.js';
 import { invalidStackReceipt } from '../../harness/intake.js';
 
 export const TASK_STACKS = ['playwright', 'glazyr', 'axtree'];
@@ -87,12 +88,11 @@ export function createIntake(deps) {
 
     const h = Object.fromEntries(Object.entries(event.headers ?? {}).map(([k, val]) => [k.toLowerCase(), val]));
     const operator = env.OPERATOR_TOKEN_SHA256 && h['x-mieruka-operator'] && safeEqual(sha256(h['x-mieruka-operator']), env.OPERATOR_TOKEN_SHA256);
-    let model = DEFAULT_MODELS[job.provider];
-    if (body.model !== undefined) {
-      if (!operator) return json(403, { error: 'model choice is not available in this phase: each provider uses a fixed default model' });
-      if (!/^[a-z0-9][a-z0-9.-]{2,63}$/.test(String(body.model))) return json(400, { error: 'model name is malformed' });
-      model = String(body.model);
-    }
+    // the chosen model, or the provider default when none is chosen; a model the provider does not offer is
+    // refused here, before anything is queued (the runner never substitutes one model for another)
+    const chosen = resolveModel(job.provider, body.model);
+    if (chosen.problem) return json(400, { error: chosen.problem });
+    const model = chosen.model;
 
     // refuse private targets before anything is queued; record the refusal for each requested stack
     try { await checkTarget(job.url, deps.lookup ? { lookup: deps.lookup } : {}); }
@@ -190,6 +190,7 @@ export function createIntake(deps) {
         }
         return json(200, job);
       }
+      if (path === '/models') return method === 'GET' ? json(200, publicModelList()) : json(405, { error: 'method not allowed' }, { allow: 'GET' });
       if (path === '/quota') {
         if (method !== 'GET') return json(405, { error: 'method not allowed' }, { allow: 'GET' });
         const h = Object.fromEntries(Object.entries(event.headers ?? {}).map(([k, val]) => [k.toLowerCase(), val]));

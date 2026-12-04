@@ -147,7 +147,7 @@ describe('no run capability exists in the public build', () => {
     expect((html.match(/<form/g) || []).length).toBe(1);
     expect((html.match(/<script/g) || []).length).toBe(1);
     const apiRefs = [...html.matchAll(/['"](\/api\/[^'"]*)['"]/g)].map(m => m[1]);
-    expect([...new Set(apiRefs)].sort()).toEqual(['/api/jobs', '/api/jobs/', '/api/quota']);     // POST /api/jobs; GET /api/jobs/<id> for status; GET /api/quota for runs left
+    expect([...new Set(apiRefs)].sort()).toEqual(['/api/jobs', '/api/jobs/', '/api/models', '/api/quota']);     // POST /api/jobs; GET /api/jobs/<id> for status; GET /api/quota for runs left
     expect([...html.matchAll(/fetch\('([^']+)'[^)]*method: 'POST'/g)].map(m => m[1])).toEqual(['/api/jobs']);
     expect(html).toMatch(/id="key" type="password"/);
     expect(html).toMatch(/\$\('key'\)\.value = ''/);
@@ -155,7 +155,7 @@ describe('no run capability exists in the public build', () => {
     expect(html).not.toMatch(/sessionStorage|document\.cookie/);
     expect([...html.matchAll(/localStorage\.(\w+)\(/g)].map(m => m[1]).sort()).toEqual(['getItem', 'setItem']);
     expect(html).toMatch(/localStorage\.setItem\(STORE, JSON\.stringify\(\{ form: state\.form, submissions: state\.submissions\.slice\(0, 10\) \}\)\)/);
-    expect(html).toMatch(/FIELDS = \['url', 'goal', 'etext', 'eurl', 'provider'\]/);   // no 'key' among the stored fields
+    expect(html).toMatch(/FIELDS = \['url', 'goal', 'etext', 'eurl', 'provider', 'model'\]/);   // no 'key' among the stored fields
   });
   test('the public modules import no server, process or network code and never write state', () => {
     for (const f of ['data.js', 'render.js', 'serve.js', 'build.js']) {
@@ -202,7 +202,7 @@ describe('no run capability exists in the public build', () => {
     const fns = walk(path.join(dir, 'functions')).map(f => f.split(path.sep)).filter(p => p.at(-1) === '.vc-config.json').map(p => p.slice(0, -1).join('/'));
     expect(fns.sort()).toEqual(['api/proxy.func', 'hosted.func']);
     const proxy = fs.readFileSync(path.join(dir, 'functions', 'api', 'proxy.func', 'index.mjs'), 'utf8');
-    expect([...proxy.matchAll(/fetch\(`\$\{API\}(\/[^`]*)`/g)].map(m => m[1])).toEqual(['/jobs', '/quota', '/jobs/${id}']);   // POST jobs; GET the visitor's runs left; GET a job's status
+    expect([...proxy.matchAll(/fetch\(`\$\{API\}(\/[^`]*)`/g)].map(m => m[1])).toEqual(['/jobs', '/models', '/quota', '/jobs/${id}']);   // POST jobs; GET the visitor's runs left; GET a job's status
     expect(proxy).not.toMatch(/console\.log|writeFile/);
     const hosted = fs.readFileSync(path.join(dir, 'functions', 'hosted.func', 'index.mjs'), 'utf8');
     expect(hosted).toMatch(/req\.method !== 'GET' && req\.method !== 'HEAD'/);

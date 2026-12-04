@@ -91,6 +91,7 @@ export function vercelConfig(files) {
       { src: '^/api/jobs$', methods: ['POST'], dest: '/api/proxy' },
       { src: '^/api/jobs/([A-Za-z0-9-]{8,64})$', methods: ['GET', 'HEAD'], dest: '/api/proxy?id=$1' },
       { src: '^/api/quota$', methods: ['GET', 'HEAD'], dest: '/api/proxy?quota=1' },
+      { src: '^/api/models$', methods: ['GET', 'HEAD'], dest: '/api/proxy?models=1' },
       // a finished run's inline result for /run (read-only, rendered by the hosted function from the receipt)
       { src: '^/api/jobs/([A-Za-z0-9-]{8,64})/result$', methods: ['GET', 'HEAD'], dest: '/hosted?id=$1&format=result' },
       { src: '/(.*)', methods: WRITE_METHODS, status: 405, headers: { Allow: 'GET, HEAD' }, dest: '/405' },

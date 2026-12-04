@@ -72,7 +72,7 @@ function provenance(data) {
 export const PRIVACY_POLICY = [
   ['h1', 'Privacy Policy'],
   ['p', 'No accounts. You do not sign up or log in to run a task.'],
-  ['p', 'Your API key is never saved. You enter your own Anthropic API key to pay for your run. It is held in memory only, used for that one run, and discarded when the run ends. It is never written to disk, a database, or a log, and it never appears on a receipt.'],
+  ['p', 'Your API key is never saved. You enter your own Anthropic, OpenAI, or Google API key to pay for your run. It is held in memory only, used for that one run, and discarded when the run ends. It is never written to disk, a database, or a log, and it never appears on a receipt.'],
   ['p', 'Receipts are public. Every run produces a public receipt showing the task address and goal you submitted, the stack used, the token counts, and the verdict. Do not put anything private in a task.'],
   ['p', 'Rate limits. To enforce the daily run cap, your IP address is kept only as a salted hash. Your raw IP address is not stored.'],
   ['p', 'No tracking. This site uses no cookies and no trackers. Your browser keeps your run form entries and your receipt links on your own machine so you don\'t lose them. Your API key is never stored there.'],

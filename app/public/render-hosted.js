@@ -347,15 +347,16 @@ export function renderRunPage() {
         <label><input type="checkbox" name="stack" value="glazyr" checked> Glazyr MCP</label>
         <label><input type="checkbox" name="stack" value="playwright" checked> Playwright MCP</label>
         <label><input type="checkbox" name="stack" value="axtree"> AX Tree (raw CDP)</label></div>
-      <div class="field"><label for="provider">Model provider</label><select id="provider"><option value="anthropic">Anthropic</option><option value="openai">OpenAI</option></select></div>
-      <div class="field"><label for="key">API key</label><input id="key" type="password" required autocomplete="off" aria-describedby="key-note"><span id="key-note" class="cell-sub">Used in memory for this run only — never saved. See the <a href="/privacy">privacy policy</a>.</span></div>
+      <div class="field"><label for="provider">Model provider</label><select id="provider"><option value="anthropic">Anthropic</option><option value="openai">OpenAI</option><option value="google">Google (Gemini)</option></select></div>
+      <div class="field"><label for="model">Model</label><select id="model" aria-describedby="model-note"><option value="">Provider default</option></select><span id="model-note" class="cell-sub">The list comes from the server: only models the runner can run are offered. Leave it on the default to run the provider's default model.</span></div>
+      <div class="field"><label for="key">API key</label><input id="key" type="password" required autocomplete="off" aria-describedby="key-note"><span id="key-note" class="cell-sub">Your Anthropic, OpenAI, or Google API key, for the provider chosen above. Used in memory for this run only — never saved. See the <a href="/privacy">privacy policy</a>.</span></div>
       <div class="form-actions"><button type="submit" class="btn-primary">Queue the runs</button><span id="status" class="muted" role="status"></span></div>
       <p id="runs-left" class="cell-sub" aria-live="polite"></p>
     </form>
     <div id="queued" aria-live="polite"></div>
     <script>
     (function () {
-      var STORE = ${JSON.stringify(RUN_STORE_KEY)}, FIELDS = ['url', 'goal', 'etext', 'eurl', 'provider'];
+      var STORE = ${JSON.stringify(RUN_STORE_KEY)}, FIELDS = ['url', 'goal', 'etext', 'eurl', 'provider', 'model'];
       var LIVE = ${JSON.stringify(IN_FLIGHT)};
       var f = document.getElementById('task'), st = document.getElementById('status'), out = document.getElementById('queued');
       var $ = function (id) { return document.getElementById(id); };
@@ -465,6 +466,27 @@ export function renderRunPage() {
       function restore() { load(); writeForm(state.form); render(); start(); loadQuota(); }
       restore();
       window.addEventListener('pageshow', function (e) { if (e.persisted) restore(); });
+      // the model list comes from the server (GET /api/models): the page never names a model itself
+      var modelList = null;
+      function fillModels(wanted) {
+        var sel = $('model'), prov = $('provider').value;
+        var entry = modelList && modelList.providers ? modelList.providers.filter(function (x) { return x.id === prov; })[0] : null;
+        sel.textContent = '';
+        var def = entry ? entry.models.filter(function (m) { return m.id === entry.defaultModel; })[0] : null;
+        var o = document.createElement('option'); o.value = ''; o.textContent = def ? 'Default \\u2014 ' + def.label : 'Provider default'; sel.appendChild(o);
+        (entry ? entry.models : []).forEach(function (m) { if (m.id === entry.defaultModel) return; var x = document.createElement('option'); x.value = m.id; x.textContent = m.label; sel.appendChild(x); });
+        var ok = entry && entry.models.some(function (m) { return m.id === wanted && m.id !== entry.defaultModel; });
+        sel.value = ok ? wanted : '';
+      }
+      function loadModels() {
+        fetch('/api/models', { cache: 'no-store' }).then(function (r) { return r.ok ? r.json() : null; }).then(function (j) {
+          if (!j || !j.providers) return;
+          modelList = j; fillModels(state.form && state.form.model);
+        }).catch(function () {});
+      }
+      fillModels(state.form && state.form.model);
+      loadModels();
+      $('provider').addEventListener('change', function () { fillModels(''); state.form = readForm(); save(); });
       // expected end-state hints: advice only, never a reason to block the submission
       var expectedHints = ${expectedHints.toString()};
       function showHints() { var h = expectedHints($('etext').value, $('eurl').value); $('etext-hint').textContent = h.text; $('eurl-hint').textContent = h.url; }
@@ -475,6 +497,7 @@ export function renderRunPage() {
         e.preventDefault();
         var form = readForm(), v = function (k) { return form[k].trim(); };
         var body = { url: v('url'), goal: v('goal'), expected: {}, stacks: form.stacks, provider: v('provider'), apiKey: $('key').value };
+        if (v('model')) body.model = v('model');                       // no model chosen: the provider default, exactly as before
         if (v('etext')) body.expected.text = v('etext');
         if (v('eurl')) body.expected.url = v('eurl');
         state.form = form; save();

@@ -14,7 +14,7 @@ const TEXT = `Privacy Policy
 
 No accounts. You do not sign up or log in to run a task.
 
-Your API key is never saved. You enter your own Anthropic API key to pay for your run. It is held in memory only, used for that one run, and discarded when the run ends. It is never written to disk, a database, or a log, and it never appears on a receipt.
+Your API key is never saved. You enter your own Anthropic, OpenAI, or Google API key to pay for your run. It is held in memory only, used for that one run, and discarded when the run ends. It is never written to disk, a database, or a log, and it never appears on a receipt.
 
 Receipts are public. Every run produces a public receipt showing the task address and goal you submitted, the stack used, the token counts, and the verdict. Do not put anything private in a task.
 

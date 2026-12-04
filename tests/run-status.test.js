@@ -757,6 +757,153 @@ describe('expected end-state hints', () => {
   });
 });
 
+// ── model selector and the Google (Gemini) provider ────────────────────────────────────────────
+describe('model selector and Gemini', () => {
+  const KEY = 'sk-ant-api03-' + 'M'.repeat(60);
+  const GKEY = 'AIza' + 'G'.repeat(35);
+  let P;
+  beforeAll(async () => { P = await import('../harness/hosted/providers.js'); });
+  const pagePosts = () => {
+    const posts = [];
+    const fetchImpl = async (url, init) => {
+      if (url === '/api/models') return { ok: true, status: 200, json: async () => P.publicModelList() };
+      if (url === '/api/jobs' && init?.method === 'POST') { posts.push(JSON.parse(init.body)); return { status: 202, ok: true, json: async () => ({ queued: [{ jobId: '00000000-0000-4000-8000-000000000501', stack: 'glazyr', receiptUrl: '/receipts/00000000-0000-4000-8000-000000000501' }] }) }; }
+      return { ok: false, status: 404, json: async () => ({}) };
+    };
+    return { posts, fetchImpl };
+  };
+  const options = sel => sel.children.filter(c => c.tagName === 'option').map(o => [o.value, o.textContent]);
+  const fill = byId => { byId.url.value = 'https://httpbin.org/forms/post'; byId.goal.value = 'g'; byId.etext.value = 't'; };
+
+  test('the config map: provider \u2192 [{ id, label }], first entry the default; the page names no model itself', () => {
+    expect(P.PROVIDERS).toEqual(['anthropic', 'openai', 'google']);
+    for (const p of P.PROVIDERS) { expect(P.MODELS[p].length).toBeGreaterThanOrEqual(2); expect(P.DEFAULT_MODELS[p]).toBe(P.MODELS[p][0].id); }
+    expect(P.DEFAULT_MODELS).toEqual({ anthropic: 'claude-sonnet-5-5', openai: 'gpt-4.1-mini', google: 'gemini-3.8-flash' });   // the two existing defaults unchanged
+    const html = renderRunPage();
+    for (const p of P.PROVIDERS) for (const m of P.MODELS[p]) { expect(html).not.toContain(m.id); expect(html).not.toContain(m.label); }
+    expect(html).toContain('<option value="google">Google (Gemini)</option>');
+    // the public list carries ids and labels only, never the per-model request settings
+    expect(JSON.stringify(P.publicModelList())).not.toMatch(/maxTokens|reasoning_effort|thinking/);
+  });
+
+  test('criterion 2: choosing a model, then switching provider, updates the model list before submission', async () => {
+    const { posts, fetchImpl } = pagePosts();
+    const a = runPageScript({ storage: new Map(), fetchImpl });
+    for (let i = 0; i < 6; i++) await flush();
+    const { byId } = a.dom;
+    byId.provider.value = 'anthropic'; a.fire(byId.provider, 'change');
+    expect(options(byId.model)).toEqual([['', 'Default \u2014 Claude Sonnet 5.5'], ['claude-haiku-5-5', 'Claude Haiku 5.5'], ['claude-opus-5-5', 'Claude Opus 5.5']]);
+    byId.model.value = 'claude-haiku-5-5'; a.fire(byId.model, 'change');
+    byId.provider.value = 'google'; a.fire(byId.provider, 'change');
+    expect(options(byId.model)).toEqual([['', 'Default \u2014 Gemini 3.8 Flash'], ['gemini-3.1-pro-preview', 'Gemini 3.1 Pro (preview)']]);
+    expect(byId.model.value).toBe('');                                         // the Anthropic choice does not carry over
+    byId.model.value = 'gemini-3.1-pro-preview';
+    fill(byId); byId.key.value = GKEY;
+    a.fire(byId.task, 'submit');
+    for (let i = 0; i < 6; i++) await flush();
+    expect(posts[0]).toMatchObject({ provider: 'google', model: 'gemini-3.1-pro-preview' });
+  });
+
+  test('criterion 6: submitting without touching the model select sends no model (the provider default, as before)', async () => {
+    const { posts, fetchImpl } = pagePosts();
+    const a = runPageScript({ storage: new Map(), fetchImpl });
+    for (let i = 0; i < 6; i++) await flush();
+    const { byId } = a.dom;
+    fill(byId); byId.key.value = KEY;
+    a.fire(byId.task, 'submit');
+    for (let i = 0; i < 6; i++) await flush();
+    expect(posts[0]).not.toHaveProperty('model');
+    expect(posts[0].provider).toBe('anthropic');
+  });
+
+  test('criterion 6: no model means the provider default, and the default request bodies are exactly as before', async () => {
+    expect(P.resolveModel('anthropic', undefined)).toEqual({ model: 'claude-sonnet-5-5' });
+    expect(P.resolveModel('openai', '')).toEqual({ model: 'gpt-4.1-mini' });
+    const sent = [];
+    const fetchImpl = async (url, init) => { sent.push({ url, body: JSON.parse(init.body) }); return { ok: true, text: async () => JSON.stringify(url.includes('anthropic') ? { content: [], usage: {} } : { choices: [{ message: {} }], usage: {} }) }; };
+    const common = { system: 's', messages: [{ role: 'user', content: 'hi' }], tools: [{ name: 'read', description: 'd', parameters: { type: 'object', properties: {} } }], fetchImpl };
+    await P.callModel({ provider: 'anthropic', model: 'claude-sonnet-5-5', apiKey: KEY, ...common });
+    await P.callModel({ provider: 'openai', model: 'gpt-4.1-mini', apiKey: 'sk-' + 'o'.repeat(40), ...common });
+    expect(Object.keys(sent[0].body).sort()).toEqual(['max_tokens', 'messages', 'model', 'system', 'tools']);
+    expect(sent[0].body.max_tokens).toBe(1024);
+    expect(Object.keys(sent[1].body).sort()).toEqual(['max_tokens', 'messages', 'model', 'tools']);
+    expect(sent[1].body.max_tokens).toBe(1024);
+  });
+
+  test('criterion 3: a model that does not belong to the chosen provider is refused, and no run is created', async () => {
+    const store = new Map(), queue = [];
+    const h = createIntake({ env: { IP_SALT: 's' }, put: async (k, b) => { store.set(k, b); }, get: async k => store.get(k) ?? null, list: async () => [], send: async b => { queue.push(b); }, encrypt: async () => 'E',
+      bumpQuota: async () => true, getQuota: async () => 0, dispatch: async () => {}, lookup: async () => [{ address: '93.184.215.14', family: 4 }], log: () => {} });
+    const post = body => h({ requestContext: { http: { method: 'POST', sourceIp: '198.51.100.9' } }, rawPath: '/jobs', headers: {}, body: JSON.stringify({ url: 'https://httpbin.org/forms/post', goal: 'g', expected: { text: 't' }, stacks: ['glazyr'], ...body }) });
+    for (const [provider, apiKey, model] of [['anthropic', KEY, 'gemini-3.8-flash'], ['google', GKEY, 'claude-haiku-5-5'], ['openai', 'sk-' + 'o'.repeat(40), 'gpt-unknown']]) {
+      const r = await post({ provider, apiKey, model });
+      expect(r.statusCode).toBe(400);
+      expect(JSON.parse(r.body).error).toMatch(new RegExp(`^model "${model}" is not offered for provider ${provider} \\(offered: `));
+    }
+    expect(queue).toHaveLength(0);
+    expect([...store.keys()]).toEqual([]);                                     // no job record, no receipt
+    expect((await post({ provider: 'google', apiKey: GKEY, model: 'gemini-3.1-pro-preview' })).statusCode).toBe(202);
+    expect(JSON.parse(queue[0])).toMatchObject({ provider: 'google', model: 'gemini-3.1-pro-preview' });
+    const models = JSON.parse((await h({ requestContext: { http: { method: 'GET' } }, rawPath: '/models', headers: {} })).body);
+    expect(models).toEqual(P.publicModelList());
+  });
+
+  test('Gemini: the key in a header (never the URL), function calls and results mapped, tokens from usageMetadata', async () => {
+    const sent = [];
+    const fetchImpl = async (url, init) => {
+      sent.push({ url, headers: init.headers, body: JSON.parse(init.body) });
+      return { ok: true, text: async () => JSON.stringify({ candidates: [{ finishReason: 'STOP', content: { role: 'model', parts: [{ text: 'thinking', thought: true }, { text: 'Opening it.' }, { functionCall: { name: 'navigate', args: { url: 'https://a.test/' } }, thoughtSignature: 'sig' }] } }],
+        usageMetadata: { promptTokenCount: 120, candidatesTokenCount: 30, thoughtsTokenCount: 12 } }) };
+    };
+    const tools = [{ name: 'read', description: 'r', parameters: { type: 'object', properties: {} } }, { name: 'navigate', description: 'n', parameters: { type: 'object', properties: { url: { type: 'string' } }, required: ['url'] } }];
+    const r = await P.callModel({ provider: 'google', model: 'gemini-3.8-flash', apiKey: GKEY, system: 'sys', messages: [{ role: 'user', content: 'start' }], tools, fetchImpl });
+    expect(sent[0].url).toBe('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent');
+    expect(sent[0].url).not.toContain(GKEY);
+    expect(sent[0].headers['x-goog-api-key']).toBe(GKEY);
+    expect(sent[0].body.systemInstruction).toEqual({ parts: [{ text: 'sys' }] });
+    expect(sent[0].body.tools[0].functionDeclarations).toEqual([{ name: 'read', description: 'r' }, tools[1]]);
+    expect(sent[0].body.generationConfig).toEqual({ maxOutputTokens: 8192, thinkingConfig: { thinkingLevel: 'low' } });
+    expect(r.text).toBe('Opening it.');
+    expect(r.toolCalls).toEqual([{ id: 'navigate#0', name: 'navigate', input: { url: 'https://a.test/' } }]);
+    expect(r.usage).toEqual({ input: 120, output: 42 });
+    // the next turn: the model turn sent back as returned, then the function response by name
+    const next = P.geminiContents([{ role: 'user', content: 'start' }, r.assistant, { role: 'tool', id: 'navigate#0', content: 'page' }, { role: 'tool', id: 'read#1', content: 'more' }]);
+    expect(next[1]).toEqual({ role: 'model', parts: [{ text: 'thinking', thought: true }, { text: 'Opening it.' }, { functionCall: { name: 'navigate', args: { url: 'https://a.test/' } }, thoughtSignature: 'sig' }] });
+    expect(next[2]).toEqual({ role: 'user', parts: [{ functionResponse: { name: 'navigate', response: { content: 'page' } } }, { functionResponse: { name: 'read', response: { content: 'more' } } }] });
+  });
+
+  test('criterion 5: a rejected key or model fails with the provider\u2019s reason, and nothing is substituted', async () => {
+    const calls = [];
+    const fetchImpl = async (url, init) => { calls.push(JSON.parse(init.body).model ?? url); return { ok: false, status: 400, text: async () => JSON.stringify({ error: { code: 400, message: 'API key not valid. Please pass a valid API key.', status: 'INVALID_ARGUMENT' } }) }; };
+    await expect(P.callModel({ provider: 'google', model: 'gemini-3.1-pro-preview', apiKey: GKEY, system: 's', messages: [{ role: 'user', content: 'x' }], tools: [], fetchImpl }))
+      .rejects.toThrow('model API error 400: API key not valid. Please pass a valid API key.');
+    expect(calls).toHaveLength(1);                                             // one call, to the chosen model only
+    expect(calls[0]).toContain('gemini-3.1-pro-preview');
+    // in the agent loop the reason becomes the run's error (the receipt's "Why this run failed"), the model unchanged
+    const { runTaskAgent } = await import('../harness/hosted/agent.js');
+    const { createCounter } = await import('../harness/counter.js');
+    const counter = createCounter();
+    const session = { navigate: async () => 'nav', read: async () => { counter.recordCdp('{}', 'page', 'read', Date.now()); return 'page'; } };
+    const out = await runTaskAgent({ session, counter, provider: 'google', model: 'gemini-3.1-pro-preview', apiKey: GKEY, goal: 'g', startUrl: 'https://a.test/', caps: { tokens: 1e6, wallClockMs: 1e6, maxTurns: 5 },
+      callModelImpl: p => P.callModel({ ...p, fetchImpl }) });
+    expect(out.error).toBe('model API error 400: API key not valid. Please pass a valid API key.');
+    expect(fs.readFileSync(path.join(ROOT, 'harness', 'hosted', 'run-task.js'), 'utf8')).toMatch(/provider: job\.provider, model: job\.model/);
+  });
+
+  test('the runner box may reach the Gemini API; keys are checked by provider at intake', () => {
+    expect(P.MODEL_API_HOSTS.google).toBe('generativelanguage.googleapis.com');
+    expect(P.keyShapeProblem('google', GKEY)).toBeNull();
+    expect(P.keyShapeProblem('google', KEY)).toMatch(/Gemini API key/);
+    expect(P.keyShapeProblem('anthropic', GKEY)).toMatch(/sk-ant-/);
+  });
+
+  test('the key note and the privacy policy name the three providers', async () => {
+    expect(renderRunPage()).toContain('Your Anthropic, OpenAI, or Google API key, for the provider chosen above.');
+    const { PRIVACY_POLICY } = await import('../app/public/render.js');
+    expect(PRIVACY_POLICY.map(x => x[1]).join(' ')).toContain('You enter your own Anthropic, OpenAI, or Google API key to pay for your run.');
+  });
+});
+
 test('the pending page and receipt pages carry no write path other than the status poll', () => {
   const html = renderHostedPending({ status: 'running', stack: 'glazyr' }, '11111111-2222-4333-8444-555555555555');
   expect((html.match(/fetch\(/g) || []).length).toBe(1);

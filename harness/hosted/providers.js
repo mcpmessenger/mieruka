@@ -1,13 +1,55 @@
 /**
  * providers.js — one model call, normalised, for the hosted task agent.
  *
- * Fixed default model per provider in this phase (named on every receipt). The visitor's key is a
- * parameter of each call, held by the caller in memory; it is never logged, stored or returned, and
- * any error text is passed through redact() before it leaves this module.
+ * MODELS is the one place model IDs live: provider → the models a visitor may choose, first entry the
+ * provider default (used when no model is chosen). The intake accepts only these IDs, the /run page lists
+ * them (from GET /api/models), and the runner calls exactly the chosen one: there is no fallback. A model
+ * the provider rejects fails the run with the provider's reason.
+ *
+ * The visitor's key is a parameter of each call, held by the caller in memory; it is never logged,
+ * stored or returned, and any error text is passed through redact() before it leaves this module.
+ *
+ * Per-model request settings (server-side only, never sent to the page):
+ *   maxTokens  the output budget per model call (thinking models need room beyond 1,024)
+ *   openai     extra Chat Completions fields; GPT-6 Luna calls functions only with reasoning_effort "none"
+ *              and takes max_completion_tokens
+ *   thinking   Gemini thinking level
  */
-export const DEFAULT_MODELS = { anthropic: 'claude-sonnet-5-5', openai: 'gpt-4.1-mini' };
-export const MODEL_API_HOSTS = { anthropic: 'api.anthropic.com', openai: 'api.openai.com' };
-export const PROVIDERS = Object.keys(DEFAULT_MODELS);
+export const PROVIDER_LABELS = { anthropic: 'Anthropic', openai: 'OpenAI', google: 'Google (Gemini)' };
+export const MODELS = {
+  anthropic: [
+    { id: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5' },
+    { id: 'claude-haiku-5-5', label: 'Claude Haiku 5.5', maxTokens: 4096 },
+    { id: 'claude-opus-5-5', label: 'Claude Opus 5.5', maxTokens: 8192 },
+  ],
+  openai: [
+    { id: 'gpt-4.1-mini', label: 'GPT-4.1 mini' },
+    { id: 'gpt-6-luna', label: 'GPT-6 Luna (fast)', maxTokens: 4096, openai: { reasoning_effort: 'none', tokensField: 'max_completion_tokens' } },
+  ],
+  google: [
+    { id: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash', maxTokens: 8192, thinking: 'low' },
+    { id: 'gemini-3.1-pro-preview', label: 'Gemini 3.1 Pro (preview)', maxTokens: 8192, thinking: 'low' },
+  ],
+};
+export const DEFAULT_MODELS = Object.fromEntries(Object.entries(MODELS).map(([p, ms]) => [p, ms[0].id]));
+export const MODEL_API_HOSTS = { anthropic: 'api.anthropic.com', openai: 'api.openai.com', google: 'generativelanguage.googleapis.com' };
+export const PROVIDERS = Object.keys(MODELS);
+
+/** The public list for the /run page: provider ids and labels, model ids and labels only. */
+export function publicModelList() {
+  return { providers: PROVIDERS.map(p => ({ id: p, label: PROVIDER_LABELS[p], defaultModel: DEFAULT_MODELS[p], models: MODELS[p].map(m => ({ id: m.id, label: m.label })) })) };
+}
+
+/** The model a job runs: the provider default when none is chosen; an error when the choice is not offered. */
+export function resolveModel(provider, model) {
+  if (!PROVIDERS.includes(provider)) return { problem: `provider must be one of ${PROVIDERS.join(', ')}` };
+  if (model === undefined || model === null || model === '') return { model: DEFAULT_MODELS[provider] };
+  const offered = MODELS[provider].map(m => m.id);
+  if (typeof model !== 'string' || !offered.includes(model)) return { problem: `model ${JSON.stringify(String(model).slice(0, 80))} is not offered for provider ${provider} (offered: ${offered.join(', ')})` };
+  return { model };
+}
+
+const modelSpec = (provider, model) => (MODELS[provider] ?? []).find(m => m.id === model) ?? null;
 
 /** Remove every occurrence of the key (and any 12+ character slice of it) from a string. */
 export function redact(text, key) {
@@ -24,6 +66,7 @@ export function keyShapeProblem(provider, key) {
   if (typeof key !== 'string' || key.length < 20 || key.length > 400 || /\s/.test(key)) return 'the API key is missing or malformed';
   if (provider === 'anthropic' && !key.startsWith('sk-ant-')) return 'an Anthropic key starts with sk-ant-';
   if (provider === 'openai' && !key.startsWith('sk-')) return 'an OpenAI key starts with sk-';
+  if (provider === 'google' && (key.startsWith('sk-') || !/^[A-Za-z0-9._-]+$/.test(key))) return 'a Gemini API key is the key from Google AI Studio (letters, digits, - and _)';
   return null;
 }
 
@@ -32,9 +75,12 @@ export function keyShapeProblem(provider, key) {
  *   messages / tools use the neutral shape below; tool results are { role:'tool', id, content }.
  * @returns {Promise<{ text: string, toolCalls: { id: string, name: string, input: object }[], usage: { input: number, output: number }, stop: string, assistant: object }>}
  */
-export async function callModel({ provider, model, apiKey, system, messages, tools, maxTokens = 1024, fetchImpl = fetch }) {
-  if (provider === 'anthropic') return callAnthropic({ model, apiKey, system, messages, tools, maxTokens, fetchImpl });
-  if (provider === 'openai') return callOpenAI({ model, apiKey, system, messages, tools, maxTokens, fetchImpl });
+export async function callModel({ provider, model, apiKey, system, messages, tools, maxTokens, fetchImpl = fetch }) {
+  const spec = modelSpec(provider, model);
+  const budget = maxTokens ?? spec?.maxTokens ?? 1024;
+  if (provider === 'anthropic') return callAnthropic({ model, apiKey, system, messages, tools, maxTokens: budget, fetchImpl });
+  if (provider === 'openai') return callOpenAI({ model, apiKey, system, messages, tools, maxTokens: budget, fetchImpl, spec });
+  if (provider === 'google') return callGemini({ model, apiKey, system, messages, tools, maxTokens: budget, fetchImpl, spec });
   throw new Error(`unknown provider ${provider}`);
 }
 
@@ -76,17 +122,62 @@ async function callAnthropic({ model, apiKey, system, messages, tools, maxTokens
 }
 
 // ── OpenAI Chat Completions API ─────────────────────────────────────────────
-async function callOpenAI({ model, apiKey, system, messages, tools, maxTokens, fetchImpl }) {
+async function callOpenAI({ model, apiKey, system, messages, tools, maxTokens, fetchImpl, spec }) {
+  const { tokensField = 'max_tokens', ...extra } = spec?.openai ?? {};
   const msgs = [{ role: 'system', content: system }, ...messages.map(m => {
     if (m.role === 'tool') return { role: 'tool', tool_call_id: m.id, content: m.content };
     if (m.role === 'assistant') return m.raw;
     return { role: 'user', content: m.content };
   })];
   const j = await post(fetchImpl, 'https://api.openai.com/v1/chat/completions', { authorization: `Bearer ${apiKey}` }, {
-    model, max_tokens: maxTokens, messages: msgs,
+    model, [tokensField]: maxTokens, ...extra, messages: msgs,
     tools: tools.map(t => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.parameters } })),
   }, apiKey);
   const msg = j.choices?.[0]?.message ?? {};
   const toolCalls = (msg.tool_calls ?? []).map(c => { let input = {}; try { input = JSON.parse(c.function?.arguments || '{}'); } catch { /* bad JSON from the model */ } return { id: c.id, name: c.function?.name, input }; });
   return { text: msg.content ?? '', toolCalls, usage: { input: j.usage?.prompt_tokens ?? 0, output: j.usage?.completion_tokens ?? 0 }, stop: j.choices?.[0]?.finish_reason ?? 'unknown', assistant: { role: 'assistant', raw: { role: 'assistant', content: msg.content ?? null, ...(msg.tool_calls ? { tool_calls: msg.tool_calls } : {}) } } };
+}
+
+// ── Google Gemini API (generateContent) ─────────────────────────────────────
+// The key travels in the x-goog-api-key header, never in the URL. Gemini names function responses by
+// function name, so each call's id carries its name ("name#n"). The model turn is sent back exactly as
+// returned (its parts, including any thought signatures), as the API requires.
+export function geminiContents(messages) {
+  const out = [];
+  for (const m of messages) {
+    if (m.role === 'tool') {
+      const part = { functionResponse: { name: String(m.id).split('#')[0], response: { content: m.content, ...(m.isError ? { error: true } : {}) } } };
+      const last = out[out.length - 1];
+      if (last && last.role === 'user' && last.parts.every(p => p.functionResponse)) last.parts.push(part);   // one turn for consecutive results
+      else out.push({ role: 'user', parts: [part] });
+    } else if (m.role === 'assistant') out.push(m.raw);
+    else out.push({ role: 'user', parts: [{ text: String(m.content ?? '') }] });
+  }
+  return out;
+}
+
+/** Gemini rejects an OBJECT schema with no properties: such a tool is declared without parameters. */
+export function geminiTool(t) {
+  const props = t.parameters?.properties ?? {};
+  return { name: t.name, description: t.description, ...(Object.keys(props).length ? { parameters: t.parameters } : {}) };
+}
+
+async function callGemini({ model, apiKey, system, messages, tools, maxTokens, fetchImpl, spec }) {
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+  const j = await post(fetchImpl, url, { 'x-goog-api-key': apiKey }, {
+    systemInstruction: { parts: [{ text: system }] },
+    contents: geminiContents(messages),
+    tools: [{ functionDeclarations: tools.map(geminiTool) }],
+    generationConfig: { maxOutputTokens: maxTokens, ...(spec?.thinking ? { thinkingConfig: { thinkingLevel: spec.thinking } } : {}) },
+  }, apiKey);
+  const cand = j.candidates?.[0] ?? {};
+  const parts = cand.content?.parts ?? [];
+  let n = 0;
+  const toolCalls = parts.filter(p => p.functionCall).map(p => ({ id: `${p.functionCall.name}#${n++}`, name: p.functionCall.name, input: p.functionCall.args ?? {} }));
+  const text = parts.filter(p => typeof p.text === 'string' && !p.thought).map(p => p.text).join('\n');
+  const u = j.usageMetadata ?? {};
+  // output = visible output + thinking, as the provider bills it (the same basis as the other providers' output counts)
+  const usage = { input: u.promptTokenCount ?? 0, output: (u.candidatesTokenCount ?? 0) + (u.thoughtsTokenCount ?? 0) };
+  if (!parts.length && j.promptFeedback?.blockReason) throw new Error(`model API refused the request: ${j.promptFeedback.blockReason}`);
+  return { text, toolCalls, usage, stop: cand.finishReason ?? 'unknown', assistant: { role: 'assistant', raw: { role: 'model', parts } } };
 }
