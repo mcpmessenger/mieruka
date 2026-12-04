@@ -44,7 +44,7 @@ function fakeDom(html) {
     const attrs = Object.fromEntries([...m[2].matchAll(/(\w[\w-]*)="([^"]*)"/g)].map(a => [a[1], a[2]]));
     const el = mk(m[1], attrs);
     if (/\bchecked\b/.test(m[2])) el.checked = true;
-    if (attrs.id) byId[attrs.id] = el;
+    if (attrs.id) { byId[attrs.id] = el; el.id = attrs.id; }
     if (attrs.name === 'stack') { el.parentNode = { textContent: { glazyr: 'Glazyr MCP', playwright: 'Playwright MCP', axtree: 'AX Tree (raw CDP)' }[attrs.value] }; (byId.__stacks ||= []).push(el); }
   }
   byId.provider.value = 'anthropic';
@@ -684,6 +684,76 @@ describe('daily run cap: 50 per hashed IP per day', () => {
     const sup = fs.readFileSync(path.join(ROOT, 'infra', 'box', 'supervisor.mjs'), 'utf8');
     expect(sup).toMatch(/task:\s+\{ wallClockMs: 10 \* 60_000, tokens: 200_000, maxTurns: 40 \}/);
     expect(fs.readFileSync(path.join(ROOT, 'infra', 'compute.yaml'), 'utf8')).toMatch(/MaxConcurrentBoxes:\n\s+Type: Number\n\s+Default: 2/);
+  });
+});
+
+// ── expected end-state hints on /run (advice only) ─────────────────────────────────────────────
+describe('expected end-state hints', () => {
+  const H1 = 'The verifier searches the final page for this exact text. A short phrase exactly as it appears on the page works best \u2014 for example a title or heading.';
+  const H2 = 'This text contains a URL \u2014 URLs belong in the Expected URL field below.';
+  const H3 = 'This does not look like a URL. The verifier compares it against the final page\u2019s address.';
+  const KEY = 'sk-ant-api03-' + 'H'.repeat(60);
+  const page = (posts = []) => runPageScript({ storage: new Map(), fetchImpl: async (url, init) => {
+    if (url === '/api/jobs' && init?.method === 'POST') { posts.push(JSON.parse(init.body)); return { status: 202, ok: true, json: async () => ({ queued: [{ jobId: '00000000-0000-4000-8000-000000000401', stack: 'glazyr', receiptUrl: '/receipts/00000000-0000-4000-8000-000000000401' }] }) }; }
+    return { ok: false, status: 404, json: async () => ({}) };
+  } });
+  const type = (a, id, v) => { a.dom.byId[id].value = v; a.fire(a.dom.byId[id], 'input'); };
+  const hint = (a, id) => a.dom.byId[`${id}-hint`].textContent;
+
+  test('criterion 1: a sentence of 8+ words shows hint 1; shortening it below 8 words clears it', () => {
+    const a = page();
+    type(a, 'etext', 'Slow States of Collapse');
+    expect(hint(a, 'etext')).toBe('');
+    type(a, 'etext', 'The final page shows the book called Slow States');      // 9 words
+    expect(hint(a, 'etext')).toBe(H1);
+    type(a, 'etext', 'one two three four five six seven');                    // 7 words
+    expect(hint(a, 'etext')).toBe('');
+    type(a, 'etext', 'one two three four five six seven eight');              // exactly 8
+    expect(hint(a, 'etext')).toBe(H1);
+  });
+
+  test('criterion 2: a URL in the text with the URL field empty shows hints 1 and 2; entering a URL clears hint 2 only', () => {
+    const a = page();
+    type(a, 'etext', 'The final URL is https://books.toscrape.com/x');
+    expect(hint(a, 'etext')).toBe(`${H1} ${H2}`);
+    type(a, 'eurl', 'https://books.toscrape.com/catalogue/slow-states-of-collapse-poems_960/index.html');
+    expect(hint(a, 'etext')).toBe(H1);
+    expect(hint(a, 'eurl')).toBe('');
+    type(a, 'etext', 'see http://a.test');                                    // http:// triggers too, even when short
+    expect(hint(a, 'etext')).toBe(H1);
+  });
+
+  test('criterion 3: non-URL text in the URL field shows hint 3; fixing it to start with https:// clears it', () => {
+    const a = page();
+    type(a, 'eurl', 'books.toscrape.com/catalogue/x');
+    expect(hint(a, 'eurl')).toBe(H3);
+    type(a, 'eurl', 'https://books.toscrape.com/catalogue/x');
+    expect(hint(a, 'eurl')).toBe('');
+    type(a, 'eurl', '');
+    expect(hint(a, 'eurl')).toBe('');
+  });
+
+  test('criterion 4: submission is never blocked by any hint', async () => {
+    const posts = [];
+    const a = page(posts);
+    const { byId } = a.dom;
+    byId.url.value = 'https://books.toscrape.com/'; byId.goal.value = 'g'; byId.key.value = KEY;
+    type(a, 'etext', 'The final URL is https://books.toscrape.com/x and its page shows Slow States of Collapse');
+    type(a, 'eurl', 'not a url');
+    expect(hint(a, 'etext')).not.toBe(''); expect(hint(a, 'eurl')).not.toBe('');
+    a.fire(byId.task, 'submit');
+    for (let i = 0; i < 6; i++) await flush();
+    expect(posts).toHaveLength(1);
+    expect(posts[0].expected).toEqual({ text: 'The final URL is https://books.toscrape.com/x and its page shows Slow States of Collapse', url: 'not a url' });
+  });
+
+  test('the hints sit under their fields in the field-note style, and the page runs the tested function', async () => {
+    const { expectedHints } = await import('../app/public/render-hosted.js');
+    const html = renderRunPage();
+    expect(html).toMatch(/<input id="etext"[^>]*><span id="etext-hint" class="cell-sub" aria-live="polite"><\/span><\/div>/);
+    expect(html).toMatch(/<input id="eurl"[^>]*><span id="eurl-hint" class="cell-sub" aria-live="polite"><\/span><\/div>/);
+    expect(html).toContain(`var expectedHints = ${expectedHints.toString()};`);
+    expect(expectedHints('a b c', 'HTTPS://x.test')).toEqual({ text: '', url: '' });
   });
 });
 

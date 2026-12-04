@@ -306,6 +306,28 @@ export function renderHostedNotFound(id) {
   return layout('Not found', `<h1>Not found</h1><p>No run or receipt <code>${esc(id)}</code> exists.</p><p><a href="/hosted">Hosted runs</a></p>`, 'hosted', { sources: [] });
 }
 
+/**
+ * The /run hints for the expected end-state fields (advice only; nothing is blocked). The page runs this
+ * very function (inlined with toString), so the tested logic is the shipped logic.
+ *   text: the verifier searches the final page for the exact text, so a URL or a long sentence there is
+ *         likely a mistake; a URL with the URL field empty gets a pointer to that field
+ *   url:  a non-empty value that does not start with http:// or https://
+ */
+export function expectedHints(text, url) {
+  var t = String(text == null ? '' : text), u = String(url == null ? '' : url).trim();
+  var lower = t.toLowerCase();
+  var hasUrl = lower.indexOf('http://') !== -1 || lower.indexOf('https://') !== -1;
+  var words = t.split(/\s+/).filter(function (w) { return w.length > 0; }).length;
+  var out = { text: '', url: '' };
+  if (hasUrl || words >= 8) {
+    out.text = 'The verifier searches the final page for this exact text. A short phrase exactly as it appears on the page works best \u2014 for example a title or heading.';
+    if (hasUrl && !u) out.text += ' This text contains a URL \u2014 URLs belong in the Expected URL field below.';
+  }
+  var ul = u.toLowerCase();
+  if (u && ul.indexOf('http://') !== 0 && ul.indexOf('https://') !== 0) out.url = 'This does not look like a URL. The verifier compares it against the final page\u2019s address.';
+  return out;
+}
+
 export const RUN_STORE_KEY = 'mieruka-run-v1';
 /** The per-visitor daily run cap as the run page states it (the intake's DEFAULT_DAILY_CAP; a test keeps them equal). */
 export const RUNS_PER_DAY = 50;
@@ -319,8 +341,8 @@ export function renderRunPage() {
       <div class="field"><label for="url">Start URL</label><input id="url" type="text" required placeholder="Example: https://httpbin.org/forms/post" aria-describedby="url-hint"><span id="url-hint" class="cell-sub">The grey address is an example, not a value. Type your own start page.</span></div>
       <div class="field"><label for="goal">Goal</label><textarea id="goal" rows="2" required></textarea></div>
       <p class="note" id="expected-hint">Expected end-state: give the text the finished page shows, the URL it ends on, or both. If you give both text and URL, both must match.</p>
-      <div class="field"><label for="etext">Expected end-state: text the finished page shows</label><input id="etext" type="text" aria-describedby="expected-hint"></div>
-      <div class="field"><label for="eurl">and/or the URL it ends on</label><input id="eurl" type="text" aria-describedby="expected-hint"></div>
+      <div class="field"><label for="etext">Expected end-state: text the finished page shows</label><input id="etext" type="text" aria-describedby="expected-hint etext-hint"><span id="etext-hint" class="cell-sub" aria-live="polite"></span></div>
+      <div class="field"><label for="eurl">and/or the URL it ends on</label><input id="eurl" type="text" aria-describedby="expected-hint eurl-hint"><span id="eurl-hint" class="cell-sub" aria-live="polite"></span></div>
       <div class="field"><label>Stacks</label>
         <label><input type="checkbox" name="stack" value="glazyr" checked> Glazyr MCP</label>
         <label><input type="checkbox" name="stack" value="playwright" checked> Playwright MCP</label>
@@ -443,8 +465,12 @@ export function renderRunPage() {
       function restore() { load(); writeForm(state.form); render(); start(); loadQuota(); }
       restore();
       window.addEventListener('pageshow', function (e) { if (e.persisted) restore(); });
-      f.addEventListener('input', function (e) { if (e.target && e.target.id === 'key') return; state.form = readForm(); save(); });
-      f.addEventListener('change', function (e) { if (e.target && e.target.id === 'key') return; state.form = readForm(); save(); });
+      // expected end-state hints: advice only, never a reason to block the submission
+      var expectedHints = ${expectedHints.toString()};
+      function showHints() { var h = expectedHints($('etext').value, $('eurl').value); $('etext-hint').textContent = h.text; $('eurl-hint').textContent = h.url; }
+      showHints();
+      f.addEventListener('input', function (e) { if (e.target && (e.target.id === 'etext' || e.target.id === 'eurl')) showHints(); if (e.target && e.target.id === 'key') return; state.form = readForm(); save(); });
+      f.addEventListener('change', function (e) { if (e.target && (e.target.id === 'etext' || e.target.id === 'eurl')) showHints(); if (e.target && e.target.id === 'key') return; state.form = readForm(); save(); });
       f.addEventListener('submit', function (e) {
         e.preventDefault();
         var form = readForm(), v = function (k) { return form[k].trim(); };
