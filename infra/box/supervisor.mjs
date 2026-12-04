@@ -19,7 +19,7 @@ import { spawn, execFileSync } from 'child_process';
 import fs from 'fs';
 import path from 'path';
 import { SQSClient, ReceiveMessageCommand, DeleteMessageCommand } from '@aws-sdk/client-sqs';
-import { S3Client, PutObjectCommand } from '@aws-sdk/client-s3';
+import { S3Client, PutObjectCommand, GetObjectCommand } from '@aws-sdk/client-s3';
 import { KMSClient, DecryptCommand } from '@aws-sdk/client-kms';
 import { egressRuleset, hostsLines } from './egress.js';
 
@@ -261,6 +261,12 @@ function prewarm() {
   }
 }
 
+/** jobs/<id>.json as written by the intake or the sweeper, or null (none, or unreadable). */
+async function getJobRecord(s3, bucket, jobId) {
+  try { return JSON.parse(await (await s3.send(new GetObjectCommand({ Bucket: bucket, Key: `jobs/${jobId}.json` }))).Body.transformToString()); }
+  catch { return null; }
+}
+
 // ── main ─────────────────────────────────────────────────────────────────────
 
 async function main() {
@@ -282,6 +288,14 @@ async function main() {
   if (!msg) { log('no job in the queue; powering off'); return; }
   const job = JSON.parse(msg.Body);
   if (!/^[A-Za-z0-9-]{8,64}$/.test(job.jobId ?? '')) { log('malformed job id; dropping message'); await sqs.send(new DeleteMessageCommand({ QueueUrl: cfg.queueUrl, ReceiptHandle: msg.ReceiptHandle })); return; }
+  // a job the sweeper failed for waiting past the queue timeout is not run late: its status page already says why
+  const prior = await getJobRecord(s3, cfg.bucket, job.jobId);
+  if (prior?.status === 'failed' && prior.expired) {
+    log('job', job.jobId, 'was failed by the queue timeout before this box received it; not run');
+    await sqs.send(new DeleteMessageCommand({ QueueUrl: cfg.queueUrl, ReceiptHandle: msg.ReceiptHandle }));
+    await put(`logs/${job.jobId}/supervisor.log`, logLines.join('\n') + '\n', 'text/plain');
+    return;
+  }
   const startedAt = new Date().toISOString();
   log('job', job.jobId, 'kind', job.kind, job.scenarioId ?? '', job.engine ?? '');
   // in-flight status record: named fields only (never the message itself, which carries the key ciphertext)

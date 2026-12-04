@@ -12,7 +12,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import os from 'os';
 import { createIntake } from '../infra/api/intake.mjs';
-import { renderRunPage, renderHostedReceipt, renderHostedPending, renderHostedIndex, failureSummary, RUN_STORE_KEY } from '../app/public/render-hosted.js';
+import { renderRunPage, renderHostedReceipt, renderHostedPending, renderHostedIndex, failureSummary, queueExplanation, RUN_STORE_KEY } from '../app/public/render-hosted.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -260,6 +260,137 @@ describe('5. a failed receipt opens with expected vs observed and the reason', (
     const s = failureSummary(rec);
     expect(s).toContain('no page text was read');
     expect(s).toMatch(/Observed URL<\/strong><\/td><td>none/);
+  });
+});
+
+// ── the stuck queue (c24a82da): every queued run says why it waits, and none waits forever ───────────
+function inlineCode(fn) {
+  const yaml = fs.readFileSync(path.join(ROOT, 'infra', 'compute.yaml'), 'utf8');
+  const start = yaml.indexOf(`FunctionName: ${fn}`);
+  const z = yaml.indexOf('ZipFile: |', start) + 'ZipFile: |'.length;
+  const end = yaml.indexOf('      Tags:', z);
+  return yaml.slice(z, end).split('\n').map(l => l.replace(/^ {10}/, '')).join('\n').trim();
+}
+function loadLambda(code, mods, env) {
+  const module = { exports: {} };
+  const proc = { env };
+  new Function('require', 'module', 'exports', 'process', code)(n => mods[n], module, module.exports, proc);
+  return module.exports.handler;
+}
+const cmd = name => class { constructor(input) { this.name = name; this.input = input; } };
+
+describe('queue: dispatcher state, queue timeout, and the status page', () => {
+  test('inline Lambda code stays under the 4,096-character ZipFile limit', () => {
+    for (const fn of ['mieruka-dispatcher', 'mieruka-sweeper']) expect(inlineCode(fn).length).toBeLessThan(4096);
+  });
+
+  test('the dispatcher records its decision, and a failed launch, where queued runs can read it', async () => {
+    const puts = [];
+    const mods = (runErr) => ({
+      '@aws-sdk/client-sqs': { SQSClient: class { async send() { return { Attributes: { ApproximateNumberOfMessages: '1', ApproximateNumberOfMessagesNotVisible: '0' } }; } }, GetQueueAttributesCommand: cmd('gqa') },
+      '@aws-sdk/client-ec2': { EC2Client: class { async send(c) { if (c.name === 'run') { if (runErr) throw Object.assign(new Error('explicit deny'), { name: 'UnauthorizedOperation' }); return { Instances: [{ InstanceId: 'i-new' }] }; } return { Reservations: [] }; } }, DescribeInstancesCommand: cmd('desc'), RunInstancesCommand: cmd('run') },
+      '@aws-sdk/client-s3': { S3Client: class { async send(c) { puts.push(c.input); } }, PutObjectCommand: cmd('put') },
+    });
+    const env = { MAX_CONCURRENT: '2', BUCKET: 'b', QUEUE_URL: 'q', SUBNET_ID: 's', LAUNCH_TEMPLATE_ID: 'lt' };
+    const ok = await loadLambda(inlineCode('mieruka-dispatcher'), mods(false), env)();
+    expect(ok).toMatchObject({ waiting: 1, boxes: 0, launched: ['i-new'], launchError: null });
+    expect(puts[0].Key).toBe('dispatch/state.json');
+    await expect(loadLambda(inlineCode('mieruka-dispatcher'), mods(true), env)()).rejects.toThrow(/UnauthorizedOperation/);
+    expect(JSON.parse(puts[1].Body).launchError).toMatch(/UnauthorizedOperation: explicit deny/);
+  });
+
+  test('the sweeper fails a job still queued past the timeout, with the dispatcher state as the reason; younger and started jobs are left alone', async () => {
+    const now = Date.now(), min = 60_000;
+    const store = new Map([
+      ['jobs/old-queued.json', { body: { jobId: 'old-queued', status: 'queued', stack: 'playwright', queuedAt: new Date(now - 50 * min).toISOString() }, at: now - 50 * min }],
+      ['jobs/young-queued.json', { body: { jobId: 'young-queued', status: 'queued', queuedAt: new Date(now - 5 * min).toISOString() }, at: now - 5 * min }],
+      ['jobs/old-done.json', { body: { jobId: 'old-done', status: 'done', queuedAt: new Date(now - 60 * min).toISOString() }, at: now - 60 * min }],
+      ['dispatch/state.json', { body: { at: new Date(now - min).toISOString(), waiting: 1, boxes: 2, max: 2, launchError: null }, at: now }],
+    ]);
+    const mods = {
+      '@aws-sdk/client-ec2': { EC2Client: class { async send() { return { Reservations: [] }; } }, DescribeInstancesCommand: cmd('desc'), TerminateInstancesCommand: cmd('term') },
+      '@aws-sdk/client-sqs': { SQSClient: class { async send() { return { Messages: [] }; } }, ReceiveMessageCommand: cmd('recv'), DeleteMessageCommand: cmd('del') },
+      '@aws-sdk/client-s3': { S3Client: class { async send(c) {
+        if (c.name === 'list') return { Contents: [...store.keys()].filter(k => k.startsWith(c.input.Prefix)).map(k => ({ Key: k, LastModified: new Date(store.get(k).at) })) };
+        if (c.name === 'get') { const v = store.get(c.input.Key); if (!v) throw new Error('NoSuchKey'); return { Body: { transformToString: async () => JSON.stringify(v.body) } }; }
+        if (c.name === 'put') store.set(c.input.Key, { body: JSON.parse(c.input.Body), at: now });
+      } }, PutObjectCommand: cmd('put'), GetObjectCommand: cmd('get'), ListObjectsV2Command: cmd('list') },
+    };
+    const out = await loadLambda(inlineCode('mieruka-sweeper'), mods, { MAX_AGE_MINUTES: '35', DLQ_URL: 'dlq', BUCKET: 'b', QUEUE_TIMEOUT_MINUTES: '45' })();
+    expect(out.expired).toEqual(['old-queued']);
+    const failed = store.get('jobs/old-queued.json').body;
+    expect(failed).toMatchObject({ status: 'failed', expired: true, stack: 'playwright' });
+    expect(failed.error).toMatch(/^not started within 45 minutes of queueing; it will not run\. Last dispatcher state: 1 run\(s\) waiting, 2 of 2 runner boxes busy/);
+    expect(store.get('jobs/young-queued.json').body.status).toBe('queued');
+    expect(store.get('jobs/old-done.json').body.status).toBe('done');
+  });
+
+  test('a box that receives a job failed by the queue timeout does not run it', () => {
+    const sup = fs.readFileSync(path.join(ROOT, 'infra', 'box', 'supervisor.mjs'), 'utf8');
+    const main = sup.slice(sup.indexOf('async function main'));
+    const skip = main.indexOf("prior?.status === 'failed' && prior.expired");
+    expect(skip).toBeGreaterThan(0);
+    expect(skip).toBeLessThan(main.indexOf("inFlight('running')"));
+    const yaml = fs.readFileSync(path.join(ROOT, 'infra', 'compute.yaml'), 'utf8');
+    const runner = yaml.slice(yaml.indexOf('RunnerRole:'), yaml.indexOf('RunnerInstanceProfile:'));
+    expect(runner).toMatch(/Action: 's3:GetObject'\n\s+Resource: !Sub \['arn:aws:s3:::\$\{B\}\/jobs\/\*'/);
+  });
+
+  test('GET /jobs/<id> adds the dispatcher state to a queued job only', async () => {
+    const store = new Map([
+      ['jobs/aaaaaaaa-0000-4000-8000-000000000001.json', JSON.stringify({ jobId: 'aaaaaaaa-0000-4000-8000-000000000001', status: 'queued', stack: 'playwright' })],
+      ['jobs/aaaaaaaa-0000-4000-8000-000000000002.json', JSON.stringify({ jobId: 'aaaaaaaa-0000-4000-8000-000000000002', status: 'running' })],
+      ['dispatch/state.json', JSON.stringify({ at: '2026-12-04T02:30:00Z', waiting: 1, boxes: 2, booting: 0, max: 2, launched: ['i-x'], launchError: null, inFlight: 2 })],
+    ]);
+    const h = createIntake({ env: {}, put: async () => {}, get: async k => store.get(k) ?? null, list: async () => [], send: async () => {}, encrypt: async () => '', bumpQuota: async () => true, dispatch: async () => {}, log: () => {} });
+    const q = JSON.parse((await h({ requestContext: { http: { method: 'GET' } }, rawPath: '/jobs/aaaaaaaa-0000-4000-8000-000000000001', headers: {} })).body);
+    expect(q.dispatch).toEqual({ at: '2026-12-04T02:30:00Z', waiting: 1, boxes: 2, booting: 0, max: 2, newestBoxAt: null, launchError: null });
+    expect(q.queueTimeoutMinutes).toBe(45);
+    const r = JSON.parse((await h({ requestContext: { http: { method: 'GET' } }, rawPath: '/jobs/aaaaaaaa-0000-4000-8000-000000000002', headers: {} })).body);
+    expect(r.dispatch).toBeUndefined();
+  });
+
+  test('the heading matches the state: queued says it is waiting for a box, and why; running says run in progress', () => {
+    const queued = renderHostedPending({ status: 'queued', stack: 'playwright', queuedAt: new Date(Date.now() - 6 * 60_000).toISOString(), queueTimeoutMinutes: 45, dispatch: { at: '2026-12-04T02:25:51Z', waiting: 3, boxes: 2, booting: 2, max: 2 } }, 'c24a82da-6457-4c76-a3a3-51d0638cb5e0');
+    expect(queued).toContain('<h1>Queued \u2014 waiting for a runner box</h1>');
+    expect(queued).not.toContain('Run in progress');
+    expect(queued).toContain('2 runner box(es) starting');
+    expect(queued).toContain('3 run(s) waiting');
+    expect(queued).toContain('(6 min ago)');
+    expect(queued).toContain('A run still queued 45 minutes after queueing is failed with the reason and does not run late.');
+    const busy = queueExplanation({ dispatch: { waiting: 1, boxes: 2, booting: 0, max: 2 }, queueTimeoutMinutes: 45 });
+    expect(busy).toMatch(/^All 2 runner boxes are busy with other runs; 1 run\(s\) waiting/);
+    expect(queueExplanation({ dispatch: { launchError: 'UnauthorizedOperation: denied', waiting: 1, boxes: 0, max: 2 } })).toMatch(/^Launching runner boxes is failing right now: UnauthorizedOperation: denied/);
+    expect(queueExplanation({})).toMatch(/^Waiting for the dispatcher/);
+    for (const status of ['running', 'verifying']) {
+      const html = renderHostedPending({ status, stack: 'playwright', startedAt: '2026-12-04T02:32:36Z' }, 'c24a82da-6457-4c76-a3a3-51d0638cb5e0');
+      expect(html).toContain('<h1>Run in progress</h1>');
+      expect(html).not.toContain('Queued \u2014');
+    }
+  });
+
+  test('a job ended by the queue timeout shows its reason, not "not found"; a removed receipt stays not found', async () => {
+    const ID = '11111111-2222-4333-8444-555555555556';
+    const routes = { [`/jobs/${ID}`]: { jobId: ID, status: 'failed', expired: true, stack: 'playwright', error: 'not started within 45 minutes of queueing; it will not run. Last dispatcher state: 1 run(s) waiting, 2 of 2 runner boxes busy at 2026-12-04T03:00:00Z' } };
+    const REMOVED = '4d8fddaf-fb0e-4ef8-ae6c-9ace92fd77d9';
+    routes[`/jobs/${REMOVED}`] = { jobId: REMOVED, status: 'stopped', receiptId: REMOVED, error: null };
+    const fetchImpl = async url => { const p = new URL(url, 'http://api').pathname; const r = routes[p]; return r ? { ok: true, status: 200, json: async () => r } : { ok: false, status: 404, json: async () => ({}) }; };
+    const call = async id => { const res = { headers: {}, setHeader(k, v) { this.headers[k] = v; }, end(b) { this.body = b; } }; await createHostedHandler({ fetchImpl })({ method: 'GET', url: `/hosted?id=${id}` }, res); return res; };
+    const ended = await call(ID);
+    expect(ended.statusCode).toBe(200);
+    expect(ended.body).toContain('<h1>Run ended without a receipt</h1>');
+    expect(ended.body).toContain('Not started:');
+    expect(ended.body).toContain('not started within 45 minutes of queueing');
+    expect((await call(REMOVED)).statusCode).toBe(404);
+  });
+
+  test('the run page copy: the start URL placeholder is an example, and both expectations must match', () => {
+    const html = renderRunPage();
+    expect(html).toContain('placeholder="Example: https://httpbin.org/forms/post"');
+    expect(html).toContain('The grey address is an example, not a value.');
+    expect(html).not.toMatch(/id="url"[^>]*value=/);
+    expect(html).toContain('If you give both text and URL, both must match.');
+    expect(html.indexOf('If you give both text and URL, both must match.')).toBeLessThan(html.indexOf('id="etext"'));
   });
 });
 

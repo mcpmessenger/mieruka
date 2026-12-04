@@ -21,6 +21,10 @@ Parameters:
   MonthlyBudgetUsd:
     Type: Number
     Default: 50
+  QueueTimeoutMinutes:
+    Type: Number
+    Default: 45
+    Description: A job still queued this long after queueing is failed by the sweeper with the dispatcher's last state as the reason.
 
 Resources:
   # ── runner box ────────────────────────────────────────────────────────────
@@ -56,6 +60,9 @@ Resources:
                   - !Sub
                     - 'arn:aws:s3:::${B}/logs/*'
                     - { B: !ImportValue mieruka-RunBucketName }
+              - Effect: Allow                  # read its job's status first: a job failed by the queue timeout is skipped
+                Action: 's3:GetObject'
+                Resource: !Sub ['arn:aws:s3:::${B}/jobs/*', { B: !ImportValue mieruka-RunBucketName }]
 
   RunnerInstanceProfile:
     Type: AWS::IAM::InstanceProfile
@@ -118,6 +125,11 @@ Resources:
             Version: '2012-10-17'
             Statement:
               - { Effect: Allow, Action: 'sqs:GetQueueAttributes', Resource: !ImportValue mieruka-JobQueueArn }
+              - Effect: Allow                  # its last decision, shown on queued runs' status pages
+                Action: 's3:PutObject'
+                Resource: !Sub
+                  - 'arn:aws:s3:::${B}/dispatch/*'
+                  - { B: !ImportValue mieruka-RunBucketName }
               - { Effect: Allow, Action: 'ec2:DescribeInstances', Resource: '*' }
               - Effect: Allow
                 Action: 'ec2:RunInstances'
@@ -156,11 +168,13 @@ Resources:
           LAUNCH_TEMPLATE_ID: !Ref RunnerLaunchTemplate
           SUBNET_ID: !ImportValue mieruka-PublicSubnetId
           MAX_CONCURRENT: !Ref MaxConcurrentBoxes
+          BUCKET: !ImportValue mieruka-RunBucketName
       Code:
         ZipFile: |
           const { SQSClient, GetQueueAttributesCommand } = require('@aws-sdk/client-sqs');
           const { EC2Client, DescribeInstancesCommand, RunInstancesCommand } = require('@aws-sdk/client-ec2');
-          const sqs = new SQSClient({}), ec2 = new EC2Client({});
+          const { S3Client, PutObjectCommand } = require('@aws-sdk/client-s3');
+          const sqs = new SQSClient({}), ec2 = new EC2Client({}), s3 = new S3Client({});
           exports.handler = async () => {
             const MAX = Number(process.env.MAX_CONCURRENT);
             const q = (await sqs.send(new GetQueueAttributesCommand({ QueueUrl: process.env.QUEUE_URL,
@@ -169,17 +183,25 @@ Resources:
             const r = await ec2.send(new DescribeInstancesCommand({ Filters: [
               { Name: 'tag:Project', Values: ['mieruka'] }, { Name: 'tag:Role', Values: ['runner'] },
               { Name: 'instance-state-name', Values: ['pending', 'running'] }] }));
-            const boxes = r.Reservations.flatMap(x => x.Instances).length;
+            const inst = r.Reservations.flatMap(x => x.Instances);
+            const boxes = inst.length;
             const booting = Math.max(0, boxes - inFlight);          // boxes that have not taken a job yet
             const launch = Math.max(0, Math.min(waiting - booting, MAX - boxes));
-            let launched = [];
+            let launched = [], launchError = null;
             if (launch > 0) {
-              const out = await ec2.send(new RunInstancesCommand({ MinCount: 1, MaxCount: launch, SubnetId: process.env.SUBNET_ID,
-                LaunchTemplate: { LaunchTemplateId: process.env.LAUNCH_TEMPLATE_ID, Version: '$Latest' } }));
-              launched = out.Instances.map(i => i.InstanceId);
+              try {
+                const out = await ec2.send(new RunInstancesCommand({ MinCount: 1, MaxCount: launch, SubnetId: process.env.SUBNET_ID,
+                  LaunchTemplate: { LaunchTemplateId: process.env.LAUNCH_TEMPLATE_ID, Version: '$Latest' } }));
+                launched = out.Instances.map(i => i.InstanceId);
+              } catch (e) { launchError = (e.name || 'Error') + ': ' + String(e.message).slice(0, 200); }
             }
-            const summary = { waiting, inFlight, boxes, booting, max: MAX, launched };
+            const newest = inst.map(i => new Date(i.LaunchTime).toISOString()).sort().pop() || null;
+            const summary = { at: new Date().toISOString(), waiting, inFlight, boxes, booting, max: MAX, launched, launchError,
+              newestBoxAt: launched.length ? new Date().toISOString() : newest };
             console.log(JSON.stringify(summary));
+            try { await s3.send(new PutObjectCommand({ Bucket: process.env.BUCKET, Key: 'dispatch/state.json', Body: JSON.stringify(summary), ContentType: 'application/json' })); }
+            catch (e) { console.log('state not recorded: ' + e.message); }
+            if (launchError) throw new Error(launchError);
             return summary;
           };
       Tags: [{ Key: Project, Value: mieruka }]
@@ -223,6 +245,15 @@ Resources:
                 Resource: !Sub
                   - 'arn:aws:s3:::${B}/jobs/*'
                   - { B: !ImportValue mieruka-RunBucketName }
+              - Effect: Allow                  # queued jobs past the queue timeout, and the dispatcher's last state
+                Action: 's3:GetObject'
+                Resource:
+                  - !Sub ['arn:aws:s3:::${B}/jobs/*', { B: !ImportValue mieruka-RunBucketName }]
+                  - !Sub ['arn:aws:s3:::${B}/dispatch/*', { B: !ImportValue mieruka-RunBucketName }]
+              - Effect: Allow
+                Action: 's3:ListBucket'
+                Resource: !Sub ['arn:aws:s3:::${B}', { B: !ImportValue mieruka-RunBucketName }]
+                Condition: { StringLike: { 's3:prefix': ['jobs/*'] } }
 
   SweeperFunction:
     Type: AWS::Lambda::Function
@@ -239,11 +270,12 @@ Resources:
           DLQ_URL: !Sub 'https://sqs.${AWS::Region}.amazonaws.com/${AWS::AccountId}/mieruka-jobs-dead'
           BUCKET: !ImportValue mieruka-RunBucketName
           MAX_AGE_MINUTES: !Ref BoxMaxAgeMinutes
+          QUEUE_TIMEOUT_MINUTES: !Ref QueueTimeoutMinutes
       Code:
         ZipFile: |
           const { EC2Client, DescribeInstancesCommand, TerminateInstancesCommand } = require('@aws-sdk/client-ec2');
           const { SQSClient, ReceiveMessageCommand, DeleteMessageCommand } = require('@aws-sdk/client-sqs');
-          const { S3Client, PutObjectCommand } = require('@aws-sdk/client-s3');
+          const { S3Client, PutObjectCommand, GetObjectCommand, ListObjectsV2Command } = require('@aws-sdk/client-s3');
           const ec2 = new EC2Client({}), sqs = new SQSClient({}), s3 = new S3Client({});
           exports.handler = async () => {
             const maxAgeMs = Number(process.env.MAX_AGE_MINUTES) * 60000;
@@ -266,7 +298,21 @@ Resources:
                 await sqs.send(new DeleteMessageCommand({ QueueUrl: process.env.DLQ_URL, ReceiptHandle: msg.ReceiptHandle }));
               }
             }
-            const summary = { overdueTerminated: overdue, deadLettered: dead };
+            // queued jobs past the queue timeout are failed with the reason; the box that later receives one skips it
+            const B = process.env.BUCKET, T = Number(process.env.QUEUE_TIMEOUT_MINUTES), expired = [];
+            const get = async k => { try { return JSON.parse(await (await s3.send(new GetObjectCommand({ Bucket: B, Key: k }))).Body.transformToString()); } catch (e) { return null; } };
+            const ls = await s3.send(new ListObjectsV2Command({ Bucket: B, Prefix: 'jobs/', MaxKeys: 1000 }));
+            const d = await get('dispatch/state.json');
+            for (const o of ls.Contents || []) {
+              if (Date.now() - new Date(o.LastModified).getTime() < T * 60000) continue;
+              const j = await get(o.Key);
+              if (!j || j.status !== 'queued' || Date.now() - Date.parse(j.queuedAt) < T * 60000) continue;
+              const why = d ? (d.launchError ? 'launching runner boxes is failing (' + d.launchError + ')' : d.waiting + ' run(s) waiting, ' + d.boxes + ' of ' + d.max + ' runner boxes busy at ' + d.at) : 'no dispatcher state recorded';
+              await s3.send(new PutObjectCommand({ Bucket: B, Key: o.Key, ContentType: 'application/json',
+                Body: JSON.stringify({ ...j, status: 'failed', expired: true, error: 'not started within ' + T + ' minutes of queueing; it will not run. Last dispatcher state: ' + why, finishedAt: new Date().toISOString() }) }));
+              expired.push(j.jobId);
+            }
+            const summary = { overdueTerminated: overdue, deadLettered: dead, expired };
             console.log(JSON.stringify(summary));
             return summary;
           };

@@ -24,6 +24,7 @@ export const DISCLOSURE = 'Hosted runs load first-party resources only; cross-ho
 const ID_RE = /^[A-Za-z0-9-]{8,64}$/;
 export const IN_FLIGHT = ['queued', 'running', 'verifying'];
 export const ACTIVE_WINDOW_MS = 3 * 60 * 60_000;
+export const QUEUE_TIMEOUT_MINUTES = 45;   // the sweeper's QueueTimeoutMinutes (infra/compute.yaml)
 const sha256 = s => crypto.createHash('sha256').update(String(s)).digest('hex');
 const safeEqual = (a, b) => { const x = Buffer.from(String(a)), y = Buffer.from(String(b)); return x.length === y.length && crypto.timingSafeEqual(x, y); };
 
@@ -158,7 +159,16 @@ export function createIntake(deps) {
         if (method !== 'GET') return json(405, { error: 'method not allowed' }, { allow: 'GET' });
         if (!ID_RE.test(m[1])) return json(404, { error: 'not found' });
         const doc = await get(`jobs/${m[1]}.json`);
-        return doc ? json(200, JSON.parse(doc)) : json(404, { error: 'not found' });
+        if (!doc) return json(404, { error: 'not found' });
+        const job = JSON.parse(doc);
+        // a queued job carries the dispatcher's last decision, so its status page can say why it is waiting
+        if (job.status === 'queued') {
+          let d = null;
+          try { d = JSON.parse(await get('dispatch/state.json') ?? 'null'); } catch { d = null; }
+          job.dispatch = d ? { at: d.at ?? null, waiting: d.waiting ?? null, boxes: d.boxes ?? null, booting: d.booting ?? null, max: d.max ?? null, newestBoxAt: d.newestBoxAt ?? null, launchError: d.launchError ?? null } : null;
+          job.queueTimeoutMinutes = QUEUE_TIMEOUT_MINUTES;
+        }
+        return json(200, job);
       }
       if (path === '/receipts') return method === 'GET' ? json(200, { receipts: await list() }) : json(405, { error: 'method not allowed' }, { allow: 'GET' });
       m = path.match(/^\/receipts\/([^/]+)$/);

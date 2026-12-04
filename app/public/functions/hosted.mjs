@@ -3,7 +3,7 @@
 //
 // A receipt address for a job that exists but has not finished shows the job's live status and refreshes
 // itself until the receipt lands. "Not found" is only for an ID with neither a receipt nor an unfinished job.
-import { renderHostedReceipt, renderHostedIndex, renderHostedNotFound, renderHostedPending, IN_FLIGHT } from './render-hosted.js';
+import { renderHostedReceipt, renderHostedIndex, renderHostedNotFound, renderHostedPending, renderHostedEnded, IN_FLIGHT } from './render-hosted.js';
 
 const API = (process.env.MIERUKA_API_URL || '').replace(/\/+$/, '');
 const ID_RE = /^[A-Za-z0-9-]{8,64}$/;
@@ -38,6 +38,8 @@ export function createHostedHandler({ fetchImpl = globalThis.fetch } = {}) {
       const j = await getJson(`/jobs/${id}`, fetchImpl);
       if (j.ok && j.body) {
         if (IN_FLIGHT.includes(j.body.status)) return html(res, 200, renderHostedPending(j.body, id));
+        // ended without a receipt but with a stated reason (queue timeout, or the box died): say so
+        if (!j.body.receiptId && typeof j.body.error === 'string' && j.body.error) return html(res, 200, renderHostedEnded(j.body, id));
         // a finished job whose receipt is filed under another id (edition runs file by the harness run id)
         if (j.body.receiptId && j.body.receiptId !== id && ID_RE.test(j.body.receiptId)) {
           res.statusCode = 302; res.setHeader('location', `/receipts/${j.body.receiptId}`); res.setHeader('cache-control', 'no-store'); return res.end();

@@ -175,31 +175,51 @@ export function renderHostedIndex(list, active = []) {
   `, 'hosted', { sources: [] });
 }
 
-/** A receipt address whose job exists and has not finished: its live status, refreshing until the receipt lands. */
+export const BOX_START_NOTE = 'A new runner box takes about 3 to 5 minutes to start before it takes a run.';
+
+/** Why a queued run is still waiting, from the dispatcher's last decision (job.dispatch, added by the intake). */
+export function queueExplanation(job) {
+  const d = job.dispatch;
+  const T = job.queueTimeoutMinutes ?? 45;
+  const limit = `A run still queued ${T} minutes after queueing is failed with the reason and does not run late.`;
+  if (!d) return `Waiting for the dispatcher, which checks the queue every minute. ${limit}`;
+  const as = d.at ? ` (as of ${when(d.at)})` : '';
+  const n = x => fmt(x ?? 0);
+  if (d.launchError) return `Launching runner boxes is failing right now${as}: ${esc(d.launchError)}. ${limit}`;
+  if (d.boxes >= d.max && !(d.booting > 0)) return `All ${n(d.max)} runner boxes are busy with other runs; ${n(d.waiting)} run(s) waiting${as}. This run starts when a box finishes. ${BOX_START_NOTE} ${limit}`;
+  if (d.booting > 0) return `${n(d.booting)} runner box(es) starting${d.newestBoxAt ? `, the newest launched ${when(d.newestBoxAt)}` : ''}; ${n(d.waiting)} run(s) waiting${as}, ${n(d.boxes)} of ${n(d.max)} boxes in use. ${BOX_START_NOTE} ${limit}`;
+  return `A box is launched at the dispatcher's next check (every minute)${as}. ${BOX_START_NOTE} ${limit}`;
+}
+
+/**
+ * A receipt address whose job exists and has not finished: its live status, refreshing until the receipt lands.
+ * Queued: "Queued — waiting for a runner box" with the reason it is waiting. Running or verifying: "Run in progress".
+ */
 export function renderHostedPending(job, id) {
   const status = IN_FLIGHT.includes(job.status) ? job.status : 'queued';
+  const queued = status === 'queued';
+  const waitedMin = job.queuedAt ? Math.max(0, Math.floor((Date.now() - Date.parse(job.queuedAt)) / 60000)) : null;
   return layout(`Run ${String(id).slice(0, 8)}: ${status}`, `
     <p class="muted"><a href="/hosted">&larr; Hosted runs</a></p>
-    <h1>Run in progress</h1>
-    <p class="subtitle" id="run-status" data-status="${esc(status)}"><strong>${esc(IN_FLIGHT_TEXT[status])}</strong></p>
+    <h1>${queued ? 'Queued \u2014 waiting for a runner box' : 'Run in progress'}</h1>
+    <p class="subtitle" id="run-status" data-status="${esc(status)}" data-dispatch-at="${esc(job.dispatch?.at ?? '')}"><strong>${esc(IN_FLIGHT_TEXT[status])}</strong></p>
+    ${queued ? `<p id="queue-why">${queueExplanation(job)}</p>` : ''}
     <div class="meta-row">
       <span><strong>Run:</strong> <code>${esc(id)}</code></span>
       ${job.stack ? `<span><strong>Stack:</strong> ${esc(stackLabel(job.stack))}</span>` : ''}
-      ${job.queuedAt ? `<span><strong>Queued:</strong> ${when(job.queuedAt)}</span>` : ''}
-      ${job.startedAt ? `<span><strong>Started:</strong> ${when(job.startedAt)}</span>` : ''}
+      ${job.queuedAt ? `<span><strong>Queued:</strong> ${when(job.queuedAt)}${waitedMin != null && queued ? ` (${fmt(waitedMin)} min ago)` : ''}</span>` : ''}
+      ${job.startedAt ? `<span><strong>Box started:</strong> ${when(job.startedAt)}</span>` : ''}
     </div>
     <p class="note">The receipt replaces this page here, at the same address, when the run finishes. This page checks every 5 seconds; there is no need to reload.</p>
     <script>
     (function () {
       var id = ${JSON.stringify(String(id))}, el = document.getElementById('run-status');
-      var text = ${JSON.stringify(IN_FLIGHT_TEXT)};
-      var live = ${JSON.stringify(IN_FLIGHT)};
       function tick() {
         fetch('/api/jobs/' + encodeURIComponent(id), { cache: 'no-store' })
           .then(function (r) { return r.ok ? r.json() : null; })
           .then(function (j) {
-            if (j && live.indexOf(j.status) === -1) { location.reload(); return; }
-            if (j && text[j.status] && el.getAttribute('data-status') !== j.status) { el.setAttribute('data-status', j.status); el.firstChild.textContent = text[j.status]; document.title = 'Run ' + id.slice(0, 8) + ': ' + j.status; }
+            // any change of state (or a new dispatcher decision while queued) re-renders the page
+            if (j && (j.status !== el.getAttribute('data-status') || (j.status === 'queued' && ((j.dispatch && j.dispatch.at) || '') !== el.getAttribute('data-dispatch-at')))) { location.reload(); return; }
             setTimeout(tick, 5000);
           })
           .catch(function () { setTimeout(tick, 5000); });
@@ -207,6 +227,24 @@ export function renderHostedPending(job, id) {
       setTimeout(tick, 5000);
     })();
     </script>
+  `, 'hosted', { sources: [] });
+}
+
+/** A finished job with no receipt and a stated reason (failed by the queue timeout, or its box died). */
+export function renderHostedEnded(job, id) {
+  return layout(`Run ${String(id).slice(0, 8)}: ${job.status}`, `
+    <p class="muted"><a href="/hosted">&larr; Hosted runs</a></p>
+    <h1>Run ended without a receipt</h1>
+    <div class="failure-summary" role="note" style="border:1px solid #b3261e;border-radius:6px;padding:.5rem .8rem;margin:.5rem 0 1rem">
+      <p><span class="fail"><strong>${esc(job.expired ? 'Not started:' : 'Failed:')}</strong></span> ${esc(job.error)}</p>
+    </div>
+    <div class="meta-row">
+      <span><strong>Run:</strong> <code>${esc(id)}</code></span>
+      ${job.stack ? `<span><strong>Stack:</strong> ${esc(stackLabel(job.stack))}</span>` : ''}
+      ${job.queuedAt ? `<span><strong>Queued:</strong> ${when(job.queuedAt)}</span>` : ''}
+      ${job.finishedAt ?? job.recordedAt ? `<span><strong>Ended:</strong> ${when(job.finishedAt ?? job.recordedAt)}</span>` : ''}
+    </div>
+    <p class="note">This run has no receipt, so no token counts are recorded for it.</p>
   `, 'hosted', { sources: [] });
 }
 
@@ -222,10 +260,11 @@ export function renderRunPage() {
     <p class="subtitle">Give a start page, a goal and the end-state the finished page must show. An agent drives each chosen stack toward the goal with your model key; an independent check of the final page decides the verdict. Each stack is one run on its own disposable box, with its own receipt.</p>
     <p class="note">${esc(HOSTED_NOTE)} Your key is encrypted for the run, used only in the runner's memory, and never stored, logged or shown. This page remembers your form and your receipt links in this browser only; it never stores the key. Caps per run: 200,000 tokens, 10 minutes. ${esc(CAP_NOTE)} Five runs per visitor per day.</p>
     <form id="task" class="stack-form" autocomplete="off">
-      <div class="field"><label for="url">Start URL</label><input id="url" type="text" required placeholder="https://httpbin.org/forms/post"></div>
+      <div class="field"><label for="url">Start URL</label><input id="url" type="text" required placeholder="Example: https://httpbin.org/forms/post" aria-describedby="url-hint"><span id="url-hint" class="cell-sub">The grey address is an example, not a value. Type your own start page.</span></div>
       <div class="field"><label for="goal">Goal</label><textarea id="goal" rows="2" required></textarea></div>
-      <div class="field"><label for="etext">Expected end-state: text the finished page shows</label><input id="etext" type="text"></div>
-      <div class="field"><label for="eurl">and/or the URL it ends on</label><input id="eurl" type="text"></div>
+      <p class="note" id="expected-hint">Expected end-state: give the text the finished page shows, the URL it ends on, or both. If you give both text and URL, both must match.</p>
+      <div class="field"><label for="etext">Expected end-state: text the finished page shows</label><input id="etext" type="text" aria-describedby="expected-hint"></div>
+      <div class="field"><label for="eurl">and/or the URL it ends on</label><input id="eurl" type="text" aria-describedby="expected-hint"></div>
       <div class="field"><label>Stacks</label>
         <label><input type="checkbox" name="stack" value="glazyr" checked> Glazyr MCP</label>
         <label><input type="checkbox" name="stack" value="playwright" checked> Playwright MCP</label>

@@ -41,6 +41,9 @@ Resources:
                   - !Sub
                     - 'arn:aws:s3:::${B}/jobs/*'
                     - { B: !ImportValue mieruka-RunBucketName }
+              - Effect: Allow                  # the dispatcher's last decision, shown on a queued run's status page
+                Action: 's3:GetObject'
+                Resource: !Sub ['arn:aws:s3:::${B}/dispatch/*', { B: !ImportValue mieruka-RunBucketName }]
               - Effect: Allow
                 Action: 's3:ListBucket'
                 Resource: !Sub
